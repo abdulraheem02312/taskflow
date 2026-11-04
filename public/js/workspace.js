@@ -152,6 +152,7 @@ document.getElementById('project-more').addEventListener('click', (e) => {
     { label: 'Post a status update', icon: MENU_ICONS.task, onClick: () => openStatusDialog(project) },
     { label: 'Rules (automations)', icon: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2.5L4.5 11H10l-1 6.5L15.5 9H10z"/></svg>', onClick: () => openRulesDialog(project) },
     { label: 'Form', icon: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="3" width="12" height="14" rx="1.5"/><path d="M7 7h6M7 10h6M7 13h3"/></svg>', onClick: () => openFormDialog(project) },
+    { label: 'Customize fields', icon: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 8h14M8 8v8"/></svg>', onClick: () => openFieldsManager() },
     { label: 'Add to portfolio', icon: MENU_ICONS.project, onClick: () => openAddToPortfolio(project) },
     ...(project.role === 'owner' ? [{ label: project.archived ? 'Unarchive project' : 'Archive project', icon: MENU_ICONS.hide, onClick: () => setArchived(project, !project.archived) }] : []),
     'separator',
@@ -166,7 +167,7 @@ function openDuplicateDialog(project) {
   const go = button('Duplicate', 'btn btn-primary', 'submit');
   const cancel = button('Cancel');
   cancel.addEventListener('click', close);
-  form.append(field('New project name', name), make('p', 'field-hint', 'Sections and open tasks are copied. Completed tasks, comments, files and members are not.'), actionsRow(cancel, go));
+  form.append(field('New project name', name), make('p', 'field-hint', 'Sections, open tasks and custom fields are copied. Completed tasks, comments, files and members are not.'), actionsRow(cancel, go));
   body.append(form);
   name.select();
   form.addEventListener('submit', async (e) => {

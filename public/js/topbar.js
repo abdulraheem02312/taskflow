@@ -351,8 +351,8 @@ document.getElementById('user-btn').addEventListener('click', (e) => {
   // Theme: System / Light / Dark, switches right away and keeps the menu open
   const themeRow = make('div', 'menu-theme');
   themeRow.append(make('span', 'menu-theme-label', 'Theme'));
-  const choices = make('div', 'seg');
-  for (const [value, label] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]) {
+  const choices = make('div', 'seg menu-theme-choices');
+  for (const [value, label] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark'], ...Object.entries(PALETTES).map(([k, p]) => [k, p.label])]) {
     const btn = make('button', 'seg-btn menu-choice' + (themePreference() === value ? ' active' : ''), label);
     btn.type = 'button';
     btn.addEventListener('click', () => {

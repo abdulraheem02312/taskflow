@@ -6,6 +6,8 @@ const state = {
   tasks: [],
   sections: [],
   tags: [],           // all of the user's tags
+  fields: [],         // custom fields of the open project (fields.js)
+  fieldsProject: null, // the project state.fields belongs to
   subtasks: [],       // subtasks of the task open in the detail panel
   openTaskId: null,
   view: 'list',       // 'list' or 'board'
@@ -27,20 +29,45 @@ function make(tag, className, text) {
 
 // ---------- API helper ----------
 
+// A random id for this tab. Every request sends it, and live updates (live.js) carry
+// the id of the tab that made the change, so this tab can skip redrawing its own changes.
+const CLIENT_ID = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+
+// Counts this tab's writes. A live refresh (live.js) whose data was fetched while one
+// of our own writes was on its way throws that data away and fetches again, so an
+// old answer can never bring back a task we just deleted or undo a change we just made.
+let apiWrites = 0;
+let apiWritesInFlight = 0;
+
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    method: options.method || 'GET',
-    headers: options.body ? { 'Content-Type': 'application/json' } : {},
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const method = options.method || 'GET';
+  const write = method !== 'GET';
+  if (write) { apiWrites++; apiWritesInFlight++; }
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { 'X-Client-Id': CLIENT_ID, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+  } finally {
+    if (write) { apiWrites++; apiWritesInFlight--; }
+  }
   if (res.status === 401) {
     window.location.href = '/login';
     throw new Error('Not logged in');
   }
-  const data = await res.json();
-  if (!res.ok) {
-    toast(data.error || 'Something went wrong', 'error');
-    throw new Error(data.error);
+  // Only parse JSON when the server says it sent JSON (an HTML error page is not)
+  const isJson = (res.headers.get('content-type') || '').includes('application/json');
+  let data = null;
+  if (isJson) {
+    try { data = await res.json(); } catch { data = null; }
+  }
+  if (!res.ok || (!isJson && res.status !== 204)) {
+    const message = data?.error
+      || (res.status >= 500 ? 'The server had a problem. Please try again in a moment.' : 'Something went wrong. Please try again.');
+    toast(message, 'error');
+    throw new Error(message);
   }
   return data;
 }
@@ -101,6 +128,7 @@ function navigate(url) {
 window.addEventListener('popstate', route);
 
 async function route() {
+  flushDeletes(); // a task deleted on the old page is deleted for real now
   const path = location.pathname.replace(/\/+$/, '');
   const match = path.match(/^\/app\/projects\/(\d+)$/);
   const taskId = Number(new URLSearchParams(location.search).get('task')) || null;
@@ -200,13 +228,15 @@ document.addEventListener('click', (e) => {
 // Fetch the open project's sections and tasks, then redraw
 async function loadProjectData() {
   const id = state.projectId;
-  const [sections, tasks] = await Promise.all([
+  const [sections, tasks, fields] = await Promise.all([
     api(`/api/projects/${id}/sections`),
     api(`/api/projects/${id}/tasks`),
+    api(`/api/projects/${id}/fields`),
   ]);
   if (id !== state.projectId) return; // user switched project while loading
   state.sections = sections;
   state.tasks = tasks;
+  setProjectFields(id, fields); // fields.js
   state.boardDirty = true;
   render();
 }
@@ -352,8 +382,10 @@ function buildTaskRow(task) {
   const li = document.createElement('li');
   li.className = 'task-row'
     + (task.completed ? ' done' : '')
-    + (task.id === state.openTaskId ? ' selected' : '');
+    + (task.id === state.openTaskId ? ' selected' : '')
+    + (task.id === kbTaskId ? ' kb-selected' : '');
   li.dataset.taskId = task.id;
+  li.tabIndex = task.id === kbTaskId ? 0 : -1; // keyboard selection (keys.js)
 
   const check = createCheck(task);
 
@@ -382,6 +414,7 @@ function buildTaskRow(task) {
   if (face) who.append(face);
 
   li.append(check, name, who, priority, due);
+  if (typeof fieldCells === 'function') li.append(...fieldCells(task)); // custom field columns (fields.js)
   // Rows can be dragged to another place or section, same as board cards
   li.addEventListener('click', () => { if (!justDragged) openDetail(task.id); });
   li.addEventListener('pointerdown', (e) => onCardPointerDown(e, task, li));
@@ -398,15 +431,92 @@ async function updateTask(task, changes) {
 }
 
 let poppedTaskId = null; // the task just ticked, so its check can do a small pop
+var kbTaskId = null;     // the task selected with the keyboard (J / K, arrows), see keys.js
 
-async function toggleComplete(task) {
+async function toggleComplete(task, { undo = true } = {}) {
   if (!task.completed) poppedTaskId = task.id;
   const wasRepeating = !!task.repeat && !task.completed;
-  await updateTask(task, { completed: !task.completed });
-  poppedTaskId = null;
+  const before = !!task.completed;
+  try {
+    await updateTask(task, { completed: !task.completed });
+  } finally {
+    poppedTaskId = null;
+  }
   afterCompleteMaybeRepeat(task, wasRepeating);
   refreshCounts();
+  // A repeating task already created its next copy, so only plain tasks get Undo
+  if (undo && !wasRepeating) {
+    undoToast(before ? 'Task marked incomplete' : 'Task completed', {
+      onUndo: () => patchTask(task.id, { completed: before }).then(refreshCounts).catch(() => {}),
+    });
+  }
 }
+
+// Change a task by id. Works even if state.tasks was reloaded since the change
+// (the old task object may be gone), which Undo needs.
+async function patchTask(id, changes) {
+  const task = state.tasks.find((t) => t.id === id);
+  if (task) return updateTask(task, changes);
+  return api(`/api/tasks/${id}`, { method: 'PATCH', body: changes });
+}
+
+// updateTask with an Undo toast that puts the changed fields back
+async function updateTaskWithUndo(task, changes, message) {
+  const before = {};
+  for (const key of Object.keys(changes)) before[key] = task[key] ?? null;
+  const updated = await updateTask(task, changes);
+  undoToast(message, { onUndo: () => patchTask(task.id, before).then(refreshCounts).catch(() => {}) });
+  return updated;
+}
+
+// ---------- Undoable delete ----------
+// The task leaves the screen right away; the DELETE request is only sent when the
+// Undo toast expires or is closed. Leaving the page sends any pending delete.
+
+const pendingDeletes = new Map(); // task id -> { task, entry }
+
+function commitDelete(id) {
+  const pending = pendingDeletes.get(id);
+  if (!pending) return;
+  pendingDeletes.delete(id);
+  api(`/api/tasks/${id}`, { method: 'DELETE' })
+    .then(refreshCounts)
+    .catch(() => restoreDeleted(pending.task));
+}
+
+function restoreDeleted(task) {
+  pendingDeletes.delete(task.id);
+  // Only put it back if the page that held it is still showing
+  const here = state.page === 'project' ? task.project_id === state.projectId : true;
+  if (here && !state.tasks.some((t) => t.id === task.id)) state.tasks.push(task);
+  render();
+  refreshCounts();
+}
+
+function deleteTaskWithUndo(task) {
+  state.tasks = state.tasks.filter((t) => t.id !== task.id);
+  if (state.openTaskId === task.id) closeDetail(); else render();
+  const entry = undoToast(`Deleted "${task.title}"`, {
+    onUndo: () => restoreDeleted(task),
+    onCommit: () => commitDelete(task.id),
+  });
+  pendingDeletes.set(task.id, { task, entry });
+}
+
+// Send every pending delete now (page change or the tab closing)
+function flushDeletes(keepalive = false) {
+  for (const [id, { entry }] of pendingDeletes) {
+    if (keepalive) {
+      pendingDeletes.delete(id);
+      entry.done = true; // the toast is going away with the page
+      fetch(`/api/tasks/${id}`, { method: 'DELETE', keepalive: true, headers: { 'X-Client-Id': CLIENT_ID } }).catch(() => {});
+    } else {
+      entry.finish('commit');
+    }
+  }
+}
+
+window.addEventListener('pagehide', () => flushDeletes(true));
 
 $('new-task-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -437,6 +547,7 @@ function openTask() {
 
 function openDetail(id) {
   state.openTaskId = id;
+  kbTaskId = id; // J / K go on from the task that was opened
   fillDetail(openTask());
   $('detail').hidden = false;
   render();
@@ -491,6 +602,7 @@ function fillDetail(task) {
   $('detail-undone').disabled = !task.completed; // always visible, only usable on a done task
   fillDetailExtras(task);
   fillAssignee(task);
+  if (typeof fillDetailFields === 'function') fillDetailFields(task); // custom fields (fields.js)
 }
 
 $('detail-close').addEventListener('click', closeDetail);
@@ -520,7 +632,7 @@ $('detail-due').addEventListener('change', (e) => {
   const changes = { due_date: due };
   // Due date moved before the start date: the task becomes a one-day task on that date
   if (task.start_date && due && due < task.start_date) changes.start_date = null;
-  updateTask(task, changes);
+  updateTaskWithUndo(task, changes, due ? `Due date set to ${formatDue(due)}` : 'Due date removed').catch(() => fillDetail(task));
 });
 
 $('detail-start').addEventListener('change', (e) => {
@@ -553,18 +665,7 @@ $('detail-notes').addEventListener('blur', (e) => {
 
 $('detail-delete').addEventListener('click', async () => {
   const task = openTask();
-  if (!task) return;
-  const sure = await confirmDialog({
-    title: 'Delete this task?',
-    message: `"${task.title}" and its subtasks, comments and files will be deleted. This can't be undone.`,
-    confirmText: 'Delete task',
-  });
-  if (!sure) return;
-  await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
-  toast('Task deleted');
-  state.tasks = state.tasks.filter((t) => t.id !== task.id);
-  closeDetail();
-  refreshCounts();
+  if (task) deleteTaskWithUndo(task);
 });
 
 document.addEventListener('keydown', (e) => {

@@ -10,11 +10,67 @@ async function showSettings() {
   state.projectId = null;
   document.title = 'Settings | Taskflow';
   renderSettings();
+  loadEmailSettings();
   const me = await api('/api/me');
   if (state.page !== 'settings') return;
   Object.assign(state.user, me);
   renderSettings();
 }
+
+// ---------- Email notifications ----------
+
+const browserZone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } })();
+let emailSettings = null;
+
+async function loadEmailSettings() {
+  const data = await api('/api/me/notification-settings');
+  if (state.page !== 'settings') return;
+  emailSettings = data;
+  renderEmailSettings();
+  // The digest goes out around 8:00 local time, so remember this device's time zone once
+  if (!data.timezone && browserZone) saveEmailSettings({ timezone: browserZone }, { quiet: true });
+}
+
+async function saveEmailSettings(changes, { quiet = false } = {}) {
+  const body = { ...changes };
+  if (browserZone && body.timezone === undefined && !emailSettings?.timezone) body.timezone = browserZone;
+  try {
+    emailSettings = await api('/api/me/notification-settings', { method: 'PUT', body });
+    if (!quiet) toast('Email settings saved');
+  } finally {
+    renderEmailSettings();
+  }
+}
+
+function renderEmailSettings() {
+  const box = document.getElementById('email-prefs');
+  const pause = document.getElementById('email-pause');
+  if (!emailSettings || !box) return;
+  pause.checked = emailSettings.paused;
+  box.classList.toggle('paused', emailSettings.paused);
+  box.replaceChildren(...emailSettings.types.map((type) => {
+    const row = make('div', 'setting-row email-pref');
+    const info = make('div');
+    info.append(make('label', 'setting-title', type.label));
+    info.firstChild.htmlFor = `email-pref-${type.key}`;
+    const select = make('select', 'email-pref-select');
+    select.id = `email-pref-${type.key}`;
+    select.disabled = emailSettings.paused;
+    for (const choice of type.choices) {
+      const option = make('option', '', emailSettings.choiceNames[choice] || choice);
+      option.value = choice;
+      select.append(option);
+    }
+    select.value = emailSettings.prefs[type.key];
+    select.addEventListener('change', () => saveEmailSettings({ prefs: { [type.key]: select.value } }));
+    row.append(info, select);
+    return row;
+  }));
+}
+
+document.getElementById('email-pause').addEventListener('change', (e) => {
+  saveEmailSettings({ paused: e.target.checked });
+});
 
 function renderSettings() {
   const user = state.user;

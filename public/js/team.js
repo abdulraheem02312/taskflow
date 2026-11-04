@@ -267,19 +267,62 @@ document.getElementById('detail-assignee').addEventListener('change', async (e) 
   const task = openTask();
   if (!task) return;
   const assigneeId = e.target.value ? Number(e.target.value) : null;
-  await updateTask(task, { assignee_id: assigneeId });
-  if (assigneeId && assigneeId !== state.user.id) toast(`Assigned to ${task.assignee_name}`);
+  try {
+    await updateTaskWithUndo(task, { assignee_id: assigneeId },
+      assigneeId ? (assigneeId === state.user.id ? 'Assigned to you' : `Assigned to ${task.assignee_name}`) : 'Task unassigned');
+  } catch {
+    return fillAssignee(task);
+  }
   refreshCounts();
 });
 
-// ---------- Comments (task panel) ----------
+// ---------- Comments and activity history (task panel) ----------
+// The list mixes comments with the task's history (oldest at the top). The toggle
+// switches between "Comments only" and "All activity"; the choice is remembered.
 
-async function loadComments(taskId) {
-  $('comment-list').replaceChildren();
-  $('comment-total').textContent = '';
-  const comments = await api(`/api/tasks/${taskId}/comments`);
-  if (state.openTaskId !== taskId) return;
-  for (const comment of comments) $('comment-list').append(buildComment(comment));
+let activityMode = 'all';
+try { if (localStorage.getItem('activityMode') === 'comments') activityMode = 'comments'; } catch {}
+let feedRequest = 0; // only the newest load may draw (live updates can overlap)
+
+function showActivityMode() {
+  for (const btn of document.querySelectorAll('#activity-toggle button')) {
+    const on = btn.dataset.mode === activityMode;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
+  // getElementById, not $: this first runs while the page loads, before app.js defines $
+  document.getElementById('activity-label').textContent = activityMode === 'all' ? 'Activity' : 'Comments';
+}
+
+for (const btn of document.querySelectorAll('#activity-toggle button')) {
+  btn.addEventListener('click', () => {
+    if (activityMode === btn.dataset.mode) return;
+    activityMode = btn.dataset.mode;
+    try { localStorage.setItem('activityMode', activityMode); } catch {}
+    showActivityMode();
+    if (state.openTaskId) loadComments(state.openTaskId, { keep: true });
+  });
+}
+showActivityMode();
+
+// keep: true redraws in place (live updates), without first emptying the list
+async function loadComments(taskId, { keep = false } = {}) {
+  const request = ++feedRequest;
+  if (!keep) {
+    $('comment-list').replaceChildren();
+    $('comment-total').textContent = '';
+  }
+  const [comments, events] = await Promise.all([
+    api(`/api/tasks/${taskId}/comments`),
+    activityMode === 'all' ? api(`/api/tasks/${taskId}/events?limit=100`).catch(() => []) : [],
+  ]);
+  if (state.openTaskId !== taskId || request !== feedRequest) return;
+  const items = [
+    ...comments.map((c) => ({ at: c.created_at, kind: 1, id: c.id, build: () => buildComment(c) })),
+    ...events.map((e) => ({ at: e.created_at, kind: 0, id: e.id, build: () => buildEvent(e) })),
+  ];
+  items.sort((a, b) => a.at.localeCompare(b.at) || a.kind - b.kind || a.id - b.id);
+  $('comment-list').replaceChildren(...items.map((item) => item.build()));
   $('comment-total').textContent = comments.length || '';
   // Which comments I already liked
   if (comments.length) {
@@ -330,11 +373,86 @@ function buildComment(comment) {
   return li;
 }
 
+// One line of task history, e.g. "Abdul changed due date from 3 Nov to 5 Nov, 2m ago".
+// Everything is added as text (textContent / text nodes), never as HTML.
+const RULE_TRIGGER_TEXT = { added: 'a task is added', moved: 'a task is moved', completed: 'a task is completed' };
+const FIELD_NAMES = { due_date: 'due date', start_date: 'start date', priority: 'priority', repeat: 'repeat' };
+
+function eventActor(e) {
+  if (e.source === 'rule') return e.rule_trigger ? `Rule (when ${RULE_TRIGGER_TEXT[e.rule_trigger] || e.rule_trigger})` : 'A rule';
+  if (e.source === 'form') return 'A form submission';
+  if (e.actor_name) return e.actor_name;
+  return e.source === 'repeat' ? 'Taskflow' : 'Someone';
+}
+
+function eventValue(field, value) {
+  if (field === 'due_date' || field === 'start_date') {
+    return new Date(`${value}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  }
+  if (field === 'priority' || field === 'repeat') return value.charAt(0).toUpperCase() + value.slice(1);
+  return value;
+}
+
+// Strings stay plain text; { v } pieces are values (titles, names, dates) shown a bit stronger
+function eventParts(e) {
+  const v = (value) => ({ v: eventValue(e.field, value) });
+  const from = e.old_value;
+  const to = e.new_value;
+  switch (e.type) {
+    case 'created': return [e.source === 'repeat' ? 'created this task as the next repeat' : 'created this task'];
+    case 'completed': return ['marked this task complete'];
+    case 'uncompleted': return ['marked this task incomplete'];
+    case 'tag_added': return ['added tag ', v(to || 'a tag')];
+    case 'tag_removed': return ['removed tag ', v(to || 'a tag')];
+    case 'subtask_added': return ['added subtask ', v(to)];
+    case 'subtask_completed': return ['completed subtask ', v(to)];
+    case 'subtask_uncompleted': return ['reopened subtask ', v(to)];
+    case 'attachment_added': return ['attached ', v(to)];
+    case 'attachment_removed': return ['removed file ', v(to)];
+    case 'dependency_added': return ['marked this task as blocked by ', v(to || 'a deleted task')];
+    case 'dependency_removed': return ['removed blocker ', v(to || 'a deleted task')];
+    default: break;
+  }
+  if (e.type !== 'changed') return ['changed this task'];
+  if (e.field === 'notes') return ['changed the notes'];
+  if (e.field === 'title') return ['renamed this task from ', v(from), ' to ', v(to)];
+  if (e.field === 'section') return from ? ['moved this task from ', v(from), ' to ', v(to)] : ['moved this task to ', v(to)];
+  if (e.field === 'assignee') {
+    if (!to) return ['unassigned ', v(from || 'this task')];
+    return from ? ['changed the assignee from ', v(from), ' to ', v(to)] : ['assigned this task to ', v(to)];
+  }
+  // Custom fields are stored as "cf:<field name>": "changed Budget from 10 to 20"
+  if (e.field?.startsWith('cf:')) {
+    const field = e.field.slice(3);
+    if (!to) return ['cleared ', v(field), ' (was ', v(from), ')'];
+    if (!from) return ['set ', v(field), ' to ', v(to)];
+    return ['changed ', v(field), ' from ', v(from), ' to ', v(to)];
+  }
+  const name = FIELD_NAMES[e.field] || e.field;
+  if (e.field === 'repeat' && !to) return ['stopped repeating this task'];
+  if (!to) return [`removed the ${name} `, '(was ', v(from), ')'];
+  if (!from) return [`set the ${name} to `, v(to)];
+  return [`changed the ${name} from `, v(from), ' to ', v(to)];
+}
+
+function buildEvent(e) {
+  const li = make('li', 'activity-item');
+  li.append(make('span', 'activity-dot'));
+  const text = make('p', 'activity-text');
+  text.append(make('span', 'activity-actor', eventActor(e)), ' ');
+  for (const part of eventParts(e)) text.append(typeof part === 'string' ? part : make('span', 'activity-value', part.v ?? ''));
+  const time = make('span', 'activity-time', timeAgo(e.created_at));
+  time.title = parseServerDate(e.created_at).toLocaleString();
+  text.append(', ', time);
+  li.append(text);
+  return li;
+}
+
 // Keep the count in the panel and the speech bubble on rows and cards in step
 function changeCommentCount(taskId, delta) {
   const task = state.tasks.find((t) => t.id === taskId);
   if (task) task.comment_count = Math.max(0, (task.comment_count || 0) + delta);
-  $('comment-total').textContent = $('comment-list').children.length || '';
+  $('comment-total').textContent = $('comment-list').querySelectorAll('.comment').length || '';
   render();
 }
 
@@ -369,7 +487,8 @@ commentForm.elements.body.addEventListener('keydown', (e) => {
   }
 });
 
-// Unread badge in the sidebar: checked on start, every 30 seconds, and when you come back to the tab
+// Unread badge in the sidebar: checked on start, on every live "inbox" event (live.js),
+// when you come back to the tab, and every 5 minutes as a fallback if the live stream is down
 async function refreshUnread() {
   try {
     const { count } = await api('/api/inbox/unread');
@@ -380,5 +499,5 @@ async function refreshUnread() {
     // offline for a moment; try again next time
   }
 }
-setInterval(refreshUnread, 30000);
+setInterval(refreshUnread, 5 * 60 * 1000);
 window.addEventListener('focus', refreshUnread);

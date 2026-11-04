@@ -1,4 +1,4 @@
-// Sending email (used for password reset links).
+// Sending email (password reset links and notification emails).
 // Needs the SMTP_* settings in .env. Without them the email is printed in the server
 // terminal instead, which is fine while the site only runs on your own computer.
 import nodemailer from 'nodemailer';
@@ -12,24 +12,59 @@ const transport = mailConfigured
   ? nodemailer.createTransport({ host: SMTP_HOST, port, secure: port === 465, auth: { user: SMTP_USER, pass: SMTP_PASS } })
   : null;
 
-export async function sendMail({ to, subject, text, html }) {
-  if (!transport) {
-    console.log([
-      '',
-      '----- Email (not sent: SMTP is not set up in .env) -----',
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      '',
-      text,
-      '--------------------------------------------------------',
-      '',
-    ].join('\n'));
-    return;
-  }
-  await transport.sendMail({ from: MAIL_FROM || `Taskflow <${SMTP_USER}>`, to, subject, text, html });
+// Safety guard: these addresses are never real inboxes, so they are only ever logged.
+const BLOCKED_SUFFIXES = ['.test', '.example', '.invalid', '.localhost'];
+const BLOCKED_DOMAINS = ['example.com', 'example.org', 'example.net'];
+
+export function isBlockedAddress(address) {
+  const domain = String(address || '').trim().toLowerCase().split('@').pop().replace(/>$/, '');
+  if (!domain) return true;
+  if (BLOCKED_DOMAINS.includes(domain)) return true;
+  if (BLOCKED_DOMAINS.some((d) => domain.endsWith('.' + d))) return true;
+  return BLOCKED_SUFFIXES.some((s) => domain.endsWith(s) || domain === s.slice(1));
 }
 
-function escapeHtml(value) {
+// MAIL_DISABLED=1 forces log-only for every address.
+function mailDisabled() {
+  return ['1', 'true', 'yes'].includes(String(process.env.MAIL_DISABLED || '').toLowerCase());
+}
+
+// Dev-only memory of the last 50 log-only emails (read by GET /api/dev/outbox).
+const OUTBOX_MAX = 50;
+const outbox = [];
+export function getOutbox(email) {
+  const target = String(email || '').toLowerCase();
+  return outbox.filter((m) => m.to.toLowerCase() === target);
+}
+
+function logOnly({ to, subject, text, html }, reason) {
+  console.log([
+    '',
+    `----- Email (not sent: ${reason}) -----`,
+    `To: ${to}`,
+    `Subject: ${subject}`,
+    '',
+    text,
+    '--------------------------------------------------------',
+    '',
+  ].join('\n'));
+  if (process.env.NODE_ENV !== 'production') {
+    outbox.push({ to: String(to), subject, text, html: html || '', reason, at: new Date().toISOString() });
+    if (outbox.length > OUTBOX_MAX) outbox.splice(0, outbox.length - OUTBOX_MAX);
+  }
+  return { sent: false, reason };
+}
+
+export async function sendMail({ to, subject, text, html, headers }) {
+  const message = { to, subject, text, html };
+  if (mailDisabled()) return logOnly(message, 'MAIL_DISABLED is on');
+  if (isBlockedAddress(to)) return logOnly(message, 'test or example address');
+  if (!transport) return logOnly(message, 'SMTP is not set up in .env');
+  await transport.sendMail({ from: MAIL_FROM || `Taskflow <${SMTP_USER}>`, to, subject, text, html, headers });
+  return { sent: true };
+}
+
+export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 

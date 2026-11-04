@@ -152,6 +152,7 @@ function sendFile(taskId, file, onProgress) {
     xhr.open('POST', `/api/tasks/${taskId}/attachments`);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Client-Id', CLIENT_ID); // live updates (live.js)
     xhr.upload.addEventListener('progress', (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); });
     xhr.addEventListener('load', () => {
       if (xhr.status === 401) {

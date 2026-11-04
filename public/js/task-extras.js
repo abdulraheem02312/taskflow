@@ -56,7 +56,10 @@ function fillDetailExtras(task) {
 
 document.getElementById('detail-priority').addEventListener('change', (e) => {
   const task = openTask();
-  if (task) updateTask(task, { priority: e.target.value });
+  if (!task) return;
+  const value = e.target.value;
+  const label = value ? `Priority set to ${value[0].toUpperCase()}${value.slice(1)}` : 'Priority removed';
+  updateTaskWithUndo(task, { priority: value }, label).catch(() => fillDetailExtras(task));
 });
 
 // ---------- Detail panel: tags ----------

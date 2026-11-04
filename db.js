@@ -19,7 +19,10 @@ pg.types.setTypeParser(20, (value) => Number.parseInt(value, 10));
 
 // Supabase needs SSL. Its certificate is signed by Supabase's own authority, which
 // Node doesn't know, so the connection is encrypted without checking the certificate.
-const pool = new pg.Pool({ connectionString: url, max: 5, ssl: { rejectUnauthorized: false } });
+// Idle connections stay open for 5 minutes (pg's default is 10 seconds). Opening a new
+// SSL connection to Supabase takes over a second, which made the first requests after a
+// quiet moment (for example a live update refetch) slow.
+const pool = new pg.Pool({ connectionString: url, max: 5, idleTimeoutMillis: 5 * 60 * 1000, ssl: { rejectUnauthorized: false } });
 pool.on('error', (err) => console.error('Database connection error:', err.message));
 
 // "Today" in SQL means today where this server runs, like SQLite's 'localtime' did.
@@ -88,6 +91,12 @@ export async function transaction(fn) {
   } finally {
     client.release();
   }
+}
+
+// Run fn (and everything it starts later) outside any open transaction, for
+// fire-and-forget work that must not use a transaction connection after it is released
+export function outsideTransaction(fn) {
+  return txClient.exit(fn);
 }
 
 // Create or update the tables (safe to run every start)

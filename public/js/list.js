@@ -14,6 +14,7 @@ function saveCollapsed() {
 }
 
 function renderTasks() {
+  if (typeof syncFieldColumns === 'function') syncFieldColumns(); // custom field columns in the header (fields.js)
   if (state.boardDirty || !$('task-list').children.length) renderListSections();
   renderListRows();
 }
@@ -32,7 +33,7 @@ function renderListRows() {
   const tasks = visibleTasks();
   const filtering = filtersActive();
   for (const group of $('task-list').querySelectorAll('.list-section')) {
-    const inSection = tasksInSection(Number(group.dataset.dropSection), tasks);
+    const inSection = sortTasks(tasksInSection(Number(group.dataset.dropSection), tasks)); // filters.js
     group.querySelector('.section-rows').replaceChildren(...inSection.map(buildTaskRow));
     group.querySelector('.column-count').textContent = inSection.filter((t) => !t.completed).length || '';
     group.hidden = filtering && inSection.length === 0; // while filtering, hide sections with no matches

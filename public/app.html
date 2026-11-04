@@ -8,7 +8,7 @@
   <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
   <meta name="theme-color" content="#050505">
   <!-- Apply the saved theme before the first paint, so the page never flashes the wrong colors -->
-  <script>(function(){var p="dark";try{p=localStorage.getItem("theme")||"dark"}catch(e){}var t=p==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(p==="light"?"light":"dark");document.documentElement.dataset.theme=t;})();</script>
+  <script>(function(){var M={midnight:"dark",forest:"dark",sand:"light",rose:"light"};var p="system";try{p=localStorage.getItem("theme")||"system"}catch(e){}var t=p==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(M[p]||(p==="light"?"light":"dark"));var h=document.documentElement;h.dataset.theme=t;if(M[p])h.dataset.palette=p;else delete h.dataset.palette;})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
@@ -306,7 +306,45 @@
                 <span class="theme-preview tp-dark" aria-hidden="true"><i></i><b></b><b></b></span>
                 <span class="theme-name">Dark</span>
               </label>
+              <label class="theme-option">
+                <input type="radio" name="theme" value="midnight">
+                <span class="theme-preview" style="background:#070b1a" aria-hidden="true"><i style="background:#0d1326;border-right:1px solid #1c2547"></i><b style="background:#8aa4ff"></b><b style="background:#1c2547"></b></span>
+                <span class="theme-name">Midnight</span>
+              </label>
+              <label class="theme-option">
+                <input type="radio" name="theme" value="forest">
+                <span class="theme-preview" style="background:#07120d" aria-hidden="true"><i style="background:#0e1c15;border-right:1px solid #1a3326"></i><b style="background:#6ee7a0"></b><b style="background:#1a3326"></b></span>
+                <span class="theme-name">Forest</span>
+              </label>
+              <label class="theme-option">
+                <input type="radio" name="theme" value="sand">
+                <span class="theme-preview" style="background:#f6f1e7" aria-hidden="true"><i style="background:#fffaf0;border-right:1px solid #e8dfcc"></i><b style="background:#b45309"></b><b style="background:#e8dfcc"></b></span>
+                <span class="theme-name">Sand</span>
+              </label>
+              <label class="theme-option">
+                <input type="radio" name="theme" value="rose">
+                <span class="theme-preview" style="background:#fbf1f3" aria-hidden="true"><i style="background:#fff8f9;border-right:1px solid #f0d8de"></i><b style="background:#be185d"></b><b style="background:#f0d8de"></b></span>
+                <span class="theme-name">Rose</span>
+              </label>
             </div>
+          </section>
+
+          <section class="settings-card" id="email-settings">
+            <div class="settings-card-head">
+              <h2>Email notifications</h2>
+              <p>Choose what reaches your inbox. Daily digests arrive once a day around 8:00 your time.</p>
+            </div>
+            <div class="setting-row">
+              <div>
+                <div class="setting-title">Pause all emails</div>
+                <div class="setting-desc">Stop every email for now. Your choices below are kept.</div>
+              </div>
+              <label class="switch" title="Pause all emails">
+                <input type="checkbox" id="email-pause" aria-label="Pause all emails">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div id="email-prefs" class="email-prefs"></div>
           </section>
 
           <section class="settings-card">
@@ -418,8 +456,36 @@
           <option value="week">Next 7 days</option>
           <option value="none">No due date</option>
         </select>
-        <button class="btn-link" id="filter-clear" hidden>Clear filters</button>
+        <select id="filter-assignee" title="Filter by assignee">
+          <option value="">Assignee</option>
+          <option value="me">Me</option>
+          <option value="none">Unassigned</option>
+        </select>
+        <select id="filter-status" title="Filter by completion">
+          <option value="">All tasks</option>
+          <option value="incomplete">Incomplete</option>
+          <option value="completed">Completed</option>
+        </select>
+        <select id="filter-section" title="Filter by section">
+          <option value="">Section</option>
+        </select>
+        <select id="list-sort" title="Sort the list">
+          <option value="manual">Sort: Manual</option>
+          <option value="due">Sort: Due date</option>
+          <option value="priority">Sort: Priority</option>
+          <option value="assignee">Sort: Assignee</option>
+          <option value="created">Sort: Created</option>
+          <option value="title">Sort: Title</option>
+        </select>
+        <button type="button" class="btn btn-ghost views-btn" id="views-btn" aria-haspopup="menu" aria-expanded="false" title="Saved views">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11l-4-3-4 3z"/></svg>
+          <span id="views-btn-label">Views</span>
+        </button>
+        <span class="sort-hint" id="sort-hint" hidden>Sorted, so drag to reorder is off</span>
         <span class="filter-count" id="filter-count"></span>
+      </div>
+      <div class="filter-chips" id="filter-chips" hidden>
+        <button type="button" class="btn-link" id="filter-clear" hidden>Clear all</button>
       </div>
 
       <section class="board" id="board-view" hidden></section>
@@ -444,6 +510,7 @@
           <span class="col-assignee" title="Assignee"></span>
           <span class="col-priority">Priority</span>
           <span>Due date</span>
+          <button type="button" class="icon-btn cf-cols-btn" id="cf-cols-btn" title="Fields and columns" aria-label="Fields and columns" aria-haspopup="menu" aria-expanded="false">+</button>
         </div>
         <div class="task-list" id="task-list"></div>
         <p class="empty" id="empty-state" hidden>No tasks yet. Add one above.</p>
@@ -497,6 +564,10 @@
         <option value="monthly">Every month</option>
       </select>
     </label>
+    <div class="detail-field cf-detail" id="detail-fields-wrap" hidden>
+      <span class="cf-detail-head"><span>Fields</span> <button type="button" class="btn-link" id="detail-fields-edit">Customize</button></span>
+      <div class="cf-detail-list" id="detail-fields"></div>
+    </div>
     <div class="detail-field">
       <span>Blocked by</span>
       <ul class="dep-list" id="dep-list"></ul>
@@ -528,7 +599,13 @@
       </form>
     </div>
     <div class="detail-field">
-      <span>Comments <span class="subtask-progress" id="comment-total"></span></span>
+      <div class="activity-head">
+        <span><span id="activity-label">Activity</span> <span class="subtask-progress" id="comment-total" title="Comments"></span></span>
+        <div class="activity-toggle" id="activity-toggle" role="group" aria-label="What to show">
+          <button type="button" data-mode="comments">Comments only</button>
+          <button type="button" data-mode="all">All activity</button>
+        </div>
+      </div>
       <ul class="comment-list" id="comment-list"></ul>
       <form id="comment-form" class="comment-form">
         <textarea name="body" rows="2" maxlength="2000" placeholder="Write a comment... Type @name to mention someone" aria-label="Write a comment"></textarea>
@@ -583,5 +660,10 @@
   <script src="/js/attachments.js"></script>
   <script src="/js/settings.js"></script>
   <script src="/js/app.js"></script>
+  <script src="/js/keys.js"></script>
+  <script src="/js/bulk.js"></script>
+  <script src="/js/views.js"></script>
+  <script src="/js/fields.js"></script>
+  <script src="/js/live.js"></script>
 </body>
 </html>

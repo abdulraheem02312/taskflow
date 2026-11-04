@@ -481,3 +481,79 @@ a.btn {
   .mock-columns { grid-template-columns: repeat(3, 230px); overflow-x: auto; padding-bottom: 4px; }
   .cta-band { padding: 48px 20px; }
 }
+
+/* =====================================================================
+   Design system v2 for the website: crisp surfaces, accent glow, tokens
+   from style.css so every theme keeps working.
+   ===================================================================== */
+.site { font-size: var(--text-md); line-height: var(--leading-normal); }
+.btn-lg { min-height: 44px; padding: 11px 22px; font-size: var(--text-md); border-radius: var(--radius-lg); }
+
+/* Nav: a solid frosted bar (blur kept here on purpose so content under it stays readable) */
+html[data-theme] .nav-inner {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: var(--shadow-sm);
+}
+html[data-theme] .site-nav.scrolled .nav-inner { background: color-mix(in srgb, var(--bg) 90%, transparent); border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+.nav-links a { font-size: var(--text-sm); font-weight: 500; }
+.nav-links a:hover, .nav-links a.active { background: var(--hover); }
+.nav-links a:focus-visible { outline-offset: 0; }
+
+/* Hero: soft accent light instead of a white glow */
+html[data-theme] .hero::before { background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), transparent); opacity: .9; }
+.hero h1 { letter-spacing: -.04em; }
+html[data-theme] .glass-pill {
+  border-color: var(--border);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-xs);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-weight: 500;
+  transition: border-color var(--dur-1);
+}
+.glass-pill:hover { border-color: var(--border-strong); }
+.dim { color: var(--muted); }
+.lead { color: var(--muted); }
+.hero-note { color: var(--muted); }
+
+/* Product preview window */
+html[data-theme] .preview {
+  border-color: var(--border-strong);
+  background: var(--surface-1);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 0 0 1px rgba(var(--ink), .03), 0 40px 100px -30px rgba(var(--shadow-color), .75), 0 -30px 120px -50px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+html[data-theme] .mock-col { background: color-mix(in srgb, var(--bg), rgb(var(--ink)) 2%); }
+.mock-tabs span.on { background: none; border: none; border-radius: 0; box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* Sections and cards */
+.eyebrow { color: var(--accent-text); letter-spacing: .14em; }
+.section h2, .section-tight h2 { letter-spacing: -.03em; }
+.section-head p { color: var(--muted); }
+html[data-theme] .glass-card {
+  border-radius: var(--radius-xl);
+  border-color: var(--border);
+  background: var(--surface-2);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--dur-2), box-shadow var(--dur-2), transform var(--dur-3) var(--ease-out);
+}
+html[data-theme] .glass-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+.glass-card::before { background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--accent) 12%, transparent), transparent 45%); }
+.glass-card h3 { font-size: var(--text-lg); font-weight: 600; }
+.glass-card p { font-size: var(--text-base); }
+html[data-theme] .mini { background: color-mix(in srgb, var(--bg), rgb(var(--ink)) 2%); }
+
+@media (max-width: 860px) {
+  html[data-theme] .nav-menu {
+    background: var(--surface-3);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: var(--shadow-lg);
+  }
+}

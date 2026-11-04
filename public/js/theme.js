@@ -3,26 +3,37 @@
 // first paint (so there is no flash). This file lets Settings change it, follows the
 // system setting live when "System" is chosen, and keeps open tabs in step.
 
+// Extra palettes sit on top of a light or dark base (data-theme), via data-palette
+const PALETTES = {
+  midnight: { mode: 'dark', color: '#070b1a', label: 'Midnight' },
+  forest: { mode: 'dark', color: '#07120d', label: 'Forest' },
+  sand: { mode: 'light', color: '#f6f1e7', label: 'Sand' },
+  rose: { mode: 'light', color: '#fbf1f3', label: 'Rose' },
+};
 const THEME_COLORS = { dark: '#050505', light: '#f4f4f1' };
 const systemLight = matchMedia('(prefers-color-scheme: light)');
 
 function themePreference() {
   try {
-    return localStorage.getItem('theme') || 'dark';
+    return localStorage.getItem('theme') || 'system';
   } catch {
-    return 'dark';
+    return 'system';
   }
 }
 
 function resolveTheme(pref) {
   if (pref === 'system') return systemLight.matches ? 'light' : 'dark';
+  if (PALETTES[pref]) return PALETTES[pref].mode;
   return pref === 'light' ? 'light' : 'dark';
 }
 
 function applyTheme(pref = themePreference()) {
   const theme = resolveTheme(pref);
-  document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[theme]);
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  if (PALETTES[pref]) root.dataset.palette = pref; else delete root.dataset.palette;
+  const color = PALETTES[pref]?.color || THEME_COLORS[theme];
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
   document.dispatchEvent(new CustomEvent('themechange', { detail: { pref, theme } }));
 }
 
@@ -30,7 +41,10 @@ function applyTheme(pref = themePreference()) {
 function setThemePreference(pref) {
   try { localStorage.setItem('theme', pref); } catch {}
   if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    document.startViewTransition(() => applyTheme(pref));
+    const t = document.startViewTransition(() => applyTheme(pref));
+    // Clicking quickly skips the previous fade; that is fine, so keep it out of the console
+    t.ready.catch(() => {});
+    t.finished.catch(() => {});
   } else {
     applyTheme(pref);
   }

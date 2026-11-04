@@ -8,6 +8,7 @@ import {
   currentUser, requireUser,
 } from './auth.js';
 import { sendPasswordResetEmail } from './mail.js';
+import { onNotification, installEmailRoutes, startDigestScheduler } from './email-notifications.js';
 import { storageReady, ensureBucket, putObject, getObject, listObjects, removeObjects } from './storage.js';
 
 const app = express();
@@ -20,6 +21,133 @@ const googleClient = new OAuth2Client();
 // Hosting (Hostinger) puts a proxy in front: trust its X-Forwarded-For so req.ip is the visitor, not the proxy
 app.set('trust proxy', 1);
 app.use(express.json());
+
+// Security headers on every response. No script/style CSP on purpose: it would break
+// Google sign-in, Google Fonts and inline scripts. Routes can still override these
+// (attachments set their own sandbox CSP, login/signup set their own Referrer-Policy).
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "frame-ancestors 'none'",
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  });
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  next();
+});
+
+// Simple in-memory rate limiter: at most `max` hits per key in `windowMs`.
+// Old entries are swept every few minutes so the Map does not grow forever.
+function makeLimiter(max, windowMs) {
+  const hits = new Map();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, times] of hits) {
+      const fresh = times.filter((t) => now - t < windowMs);
+      if (fresh.length) hits.set(key, fresh);
+      else hits.delete(key);
+    }
+  }, 5 * 60 * 1000).unref();
+  // Records one hit for each key; returns false if any key is already over the limit
+  return (...keys) => {
+    const now = Date.now();
+    const lists = keys.filter(Boolean).map((key) => [key, (hits.get(key) || []).filter((t) => now - t < windowMs)]);
+    if (lists.some(([, times]) => times.length >= max)) return false;
+    for (const [key, times] of lists) hits.set(key, [...times, now]);
+    return true;
+  };
+}
+const authLimit = makeLimiter(10, 15 * 60 * 1000);
+// Longest allowed names and texts (checked on create and update)
+const MAX_NAME = 300; // project names, section names, task titles
+const MAX_NOTES = 20000; // task notes
+const tooLong = (res, what, max) => res.status(400).json({ error: `${what} must be at most ${max} characters` });
+const tooManyAuth = (res) => res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+
+// ---------- Live updates (Server-Sent Events) ----------
+// Each open app tab keeps one /api/events stream. After a write, the server sends a
+// tiny event ({ type, projectId, taskId?, sectionId?, origin }) to the members of that
+// project only. Events never carry task data: tabs refetch through the normal APIs,
+// which check permissions. `origin` is the tab id (X-Client-Id header) that made the
+// change, so that tab can skip redrawing what it already drew.
+
+const liveClients = new Map(); // user id -> Set of { res }
+const MAX_STREAMS_PER_USER = 20;
+const cleanClientId = (value) => (/^[A-Za-z0-9_-]{1,64}$/.test(String(value || '')) ? String(value) : null);
+
+function sendLive(userId, data) {
+  const streams = liveClients.get(userId);
+  if (!streams) return;
+  const line = `data: ${JSON.stringify(data)}\n\n`;
+  for (const client of streams) client.res.write(line);
+}
+
+// Send to a known list of people (used when members are about to disappear, e.g. project delete)
+function liveUsers(req, userIds, type, extra = {}) {
+  const data = { type, ...extra, origin: cleanClientId(req?.get('X-Client-Id')) };
+  for (const id of new Set(userIds)) sendLive(id, data);
+}
+
+// Who is in each project, kept for a minute so an event doesn't wait on the database.
+// Every place that adds or removes a member calls forgetMembers(), so a removed
+// person stops getting events at once.
+const memberCache = new Map(); // project id -> { ids, at }
+const MEMBER_CACHE_MS = 60 * 1000;
+const forgetMembers = (projectId) => memberCache.delete(Number(projectId));
+
+async function liveMembers(projectId) {
+  const hit = memberCache.get(projectId);
+  if (hit && Date.now() - hit.at < MEMBER_CACHE_MS) return hit.ids;
+  const ids = (await db.prepare('SELECT user_id FROM project_members WHERE project_id = ?').all(projectId)).map((r) => r.user_id);
+  memberCache.set(projectId, { ids, at: Date.now() });
+  return ids;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, hit] of memberCache) if (now - hit.at >= MEMBER_CACHE_MS) memberCache.delete(id);
+}, 5 * 60 * 1000).unref();
+
+// Tell every member of a project that something in it changed (fire and forget)
+function liveProject(req, projectId, type, extra = {}) {
+  if (!projectId || !liveClients.size) return;
+  const id = Number(projectId);
+  liveMembers(id)
+    .then((ids) => liveUsers(req, ids, type, { projectId: id, ...extra }))
+    .catch((err) => console.error('Live update failed:', err.message));
+}
+
+app.get('/api/events', requireUser, (req, res) => {
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no', // proxies must not hold events back
+  });
+  res.flushHeaders();
+  res.write('retry: 3000\n\n');
+
+  const userId = req.user.id;
+  const client = { res };
+  if (!liveClients.has(userId)) liveClients.set(userId, new Set());
+  const streams = liveClients.get(userId);
+  streams.add(client);
+  // Too many open streams for one person: close the oldest
+  if (streams.size > MAX_STREAMS_PER_USER) streams.values().next().value.res.end();
+
+  // A comment line every 25 seconds keeps proxies from closing a quiet stream.
+  // It also checks the session: after logging out, the stream closes.
+  const heartbeat = setInterval(async () => {
+    const still = await currentUser(req).catch(() => null);
+    if (!still) return res.end();
+    res.write(': ping\n\n');
+  }, 25000);
+
+  res.on('close', () => {
+    clearInterval(heartbeat);
+    streams.delete(client);
+    if (!streams.size && liveClients.get(userId) === streams) liveClients.delete(userId);
+  });
+});
 
 // Clean URLs: /login.html -> /login
 app.use((req, res, next) => {
@@ -67,6 +195,8 @@ app.post('/api/signup', async (req, res) => {
   if (!name || !email || !password) return res.status(400).json({ error: 'All fields are required' });
   if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Invalid email' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+  if (name.length > 100 || email.length > 254) return res.status(400).json({ error: 'Name or email is too long' });
+  if (!authLimit(`signup-ip:${req.ip}`, `signup-email:${email}`)) return tooManyAuth(res);
 
   const exists = await db.prepare('SELECT password_hash FROM users WHERE email = ?').get(email);
   if (exists) {
@@ -76,9 +206,16 @@ app.post('/api/signup', async (req, res) => {
     return res.status(409).json({ error });
   }
 
-  const { lastInsertRowid } = await db.prepare('INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)')
-    .run(name, email, hashPassword(password));
-  const userId = Number(lastInsertRowid);
+  let userId;
+  try {
+    const { lastInsertRowid } = await db.prepare('INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)')
+      .run(name, email, hashPassword(password));
+    userId = Number(lastInsertRowid);
+  } catch (err) {
+    // Two signups for the same email at the same moment: the second one hits the UNIQUE index
+    if (err.code === '23505') return res.status(409).json({ error: 'An account with this email already exists' });
+    throw err;
+  }
 
   // Give every new user a starter project, and join any projects they were invited to
   await createProject(userId, 'My first project', '#a78bfa');
@@ -91,6 +228,7 @@ app.post('/api/signup', async (req, res) => {
 app.post('/api/login', async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const password = String(req.body.password || '');
+  if (!authLimit(`login-ip:${req.ip}`, email && `login-email:${email}`)) return tooManyAuth(res);
   const user = await db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (user && !user.password_hash) {
     return res.status(401).json({ error: 'This account uses Google sign-in. Use "Continue with Google".' });
@@ -382,6 +520,7 @@ app.post('/api/projects', requireUser, async (req, res) => {
   const name = String(req.body.name || '').trim();
   const color = /^#[0-9a-f]{6}$/i.test(req.body.color) ? req.body.color : '#60a5fa';
   if (!name) return res.status(400).json({ error: 'Project name is required' });
+  if (name.length > MAX_NAME) return tooLong(res, 'Project name', MAX_NAME);
   const projectId = await createProject(req.user.id, name, color);
   res.status(201).json(await findProject(projectId, req.user.id));
 });
@@ -395,7 +534,9 @@ app.patch('/api/projects/:id', requireUser, async (req, res) => {
   const due = req.body.due_date !== undefined ? cleanDate(req.body.due_date) : project.due_date;
   const archived = req.body.archived !== undefined ? (req.body.archived ? 1 : 0) : project.archived;
   if (!name) return res.status(400).json({ error: 'Project name is required' });
+  if (name.length > MAX_NAME) return tooLong(res, 'Project name', MAX_NAME);
   await db.prepare('UPDATE projects SET name = ?, color = ?, due_date = ?, archived = ? WHERE id = ?').run(name, color, due, archived, project.id);
+  liveProject(req, project.id, 'project');
   res.json(await findProject(project.id, req.user.id));
 });
 
@@ -403,7 +544,10 @@ app.delete('/api/projects/:id', requireUser, async (req, res) => {
   const project = await findProject(req.params.id, req.user.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
   if (project.role !== 'owner') return res.status(403).json({ error: 'Only the project owner can delete it' });
+  const members = (await db.prepare('SELECT user_id FROM project_members WHERE project_id = ?').all(project.id)).map((r) => r.user_id);
   await db.prepare('DELETE FROM projects WHERE id = ?').run(project.id);
+  forgetMembers(project.id);
+  liveUsers(req, members, 'project', { projectId: project.id });
   sweepUploads();
   res.json({ ok: true });
 });
@@ -423,6 +567,7 @@ async function acceptInvites(userId, email) {
   for (const invite of invites) {
     await db.prepare("INSERT INTO project_members (project_id, user_id, role) VALUES (?, ?, 'member') ON CONFLICT DO NOTHING")
       .run(invite.project_id, userId);
+    forgetMembers(invite.project_id);
     await notify(userId, invite.invited_by, 'added', { projectId: invite.project_id });
   }
   await db.prepare('DELETE FROM project_invites WHERE email = ?').run(email);
@@ -436,8 +581,8 @@ app.get('/api/projects/:id/members', requireUser, async (req, res) => {
   res.json({ members: await projectMembers(project.id), invites, role: project.role });
 });
 
-// Any member can invite. Existing users join right away; other emails get a pending invite.
-// (No email is sent: the person signs up with that email to join.)
+// Any member can invite. Existing users join right away (and get an email if their
+// "Added to a project" setting allows it); other emails get a pending invite with no email.
 app.post('/api/projects/:id/members', requireUser, async (req, res) => {
   const project = await findProject(req.params.id, req.user.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
@@ -448,13 +593,16 @@ app.post('/api/projects/:id/members', requireUser, async (req, res) => {
   if (user) {
     if (await isMember(project.id, user.id)) return res.status(409).json({ error: `${user.name} is already in this project` });
     await db.prepare("INSERT INTO project_members (project_id, user_id, role) VALUES (?, ?, 'member')").run(project.id, user.id);
+    forgetMembers(project.id);
     await notify(user.id, req.user.id, 'added', { projectId: project.id });
+    liveProject(req, project.id, 'members');
     return res.status(201).json({ added: user });
   }
 
   const invited = await db.prepare('SELECT 1 FROM project_invites WHERE project_id = ? AND email = ?').get(project.id, email);
   if (invited) return res.status(409).json({ error: 'This email is already invited' });
   await db.prepare('INSERT INTO project_invites (project_id, email, invited_by) VALUES (?, ?, ?)').run(project.id, email, req.user.id);
+  liveProject(req, project.id, 'members');
   res.status(201).json({ invited: email });
 });
 
@@ -475,9 +623,12 @@ app.delete('/api/projects/:id/members/:userId', requireUser, async (req, res) =>
 
   await transaction(async () => {
     await db.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?').run(project.id, targetId);
+    forgetMembers(project.id); // a removed person must stop getting this project's events right away
     // Their tasks in this project go back to unassigned
     await db.prepare('UPDATE tasks SET assignee_id = NULL, assigned_by = NULL WHERE project_id = ? AND assignee_id = ?').run(project.id, targetId);
   });
+  liveProject(req, project.id, 'members');
+  liveUsers(req, [targetId], 'project', { projectId: project.id }); // they lost access: their tabs leave the project
   res.json({ ok: true });
 });
 
@@ -487,6 +638,7 @@ app.delete('/api/projects/:id/invites/:inviteId', requireUser, async (req, res) 
   const { changes } = await db.prepare('DELETE FROM project_invites WHERE id = ? AND project_id = ?')
     .run(req.params.inviteId, project.id);
   if (!changes) return res.status(404).json({ error: 'Invite not found' });
+  liveProject(req, project.id, 'members');
   res.json({ ok: true });
 });
 
@@ -503,10 +655,12 @@ app.post('/api/projects/:id/sections', requireUser, async (req, res) => {
   if (!project) return res.status(404).json({ error: 'Project not found' });
   const name = String(req.body.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Section name is required' });
+  if (name.length > MAX_NAME) return tooLong(res, 'Section name', MAX_NAME);
   const { pos } = await db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM sections WHERE project_id = ?')
     .get(project.id);
   const { lastInsertRowid } = await db.prepare('INSERT INTO sections (project_id, name, position) VALUES (?, ?, ?)')
     .run(project.id, name, pos);
+  liveProject(req, project.id, 'sections', { sectionId: Number(lastInsertRowid) });
   res.status(201).json(await findSection(lastInsertRowid, req.user.id));
 });
 
@@ -515,7 +669,9 @@ app.patch('/api/sections/:id', requireUser, async (req, res) => {
   if (!section) return res.status(404).json({ error: 'Section not found' });
   const name = String(req.body.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Section name is required' });
+  if (name.length > MAX_NAME) return tooLong(res, 'Section name', MAX_NAME);
   await db.prepare('UPDATE sections SET name = ? WHERE id = ?').run(name, section.id);
+  liveProject(req, section.project_id, 'sections', { sectionId: section.id });
   res.json(await findSection(section.id, req.user.id));
 });
 
@@ -536,6 +692,7 @@ app.delete('/api/sections/:id', requireUser, async (req, res) => {
     `).run(target.id, await nextTaskPosition(target.id), section.id);
     await db.prepare('DELETE FROM sections WHERE id = ?').run(section.id);
   });
+  liveProject(req, section.project_id, 'sections', { sectionId: section.id });
   res.json({ ok: true });
 });
 
@@ -574,9 +731,69 @@ async function findTask(taskId, userId) {
 // Add an inbox notification for someone (never for the person who did the action)
 async function notify(userId, actorId, type, { projectId = null, taskId = null, body = null } = {}) {
   if (!userId || userId === actorId) return;
-  await db.prepare('INSERT INTO notifications (user_id, actor_id, type, project_id, task_id, body) VALUES (?, ?, ?, ?, ?, ?)')
+  const { lastInsertRowid } = await db.prepare('INSERT INTO notifications (user_id, actor_id, type, project_id, task_id, body) VALUES (?, ?, ?, ?, ?, ?)')
     .run(userId, actorId, type, projectId, taskId, body);
+  sendLive(userId, { type: 'inbox' });
+  // Email it too, if the person wants that type by email (runs in the background)
+  onNotification({ id: Number(lastInsertRowid), userId: Number(userId), actorId: actorId === null ? null : Number(actorId), type });
 }
+
+// ---------- Task history ----------
+// logEvent(task, by, type, { field, from, to }) records one change to a task.
+// `by` says who did it: { userId } for a person, { rule } for a rule, or
+// { source: 'form' | 'repeat', userId? }. Never called inside a transaction, and
+// a failure is only logged, so history can never break the change itself.
+// Values are stored as display text (names, titles, dates); notes text is never stored.
+
+const byUser = (req) => ({ userId: req.user.id });
+const shortText = (value) => (value === null || value === undefined || value === '' ? null : String(value).slice(0, 300));
+
+async function logEvent(task, by, type, details = {}) {
+  return logEvents(task, by, [[type, details]]);
+}
+
+// Several changes in one INSERT (one trip to the database): list = [[type, { field, from, to }], ...]
+async function logEvents(task, by, list) {
+  if (!list.length) return;
+  const source = by.source || (by.rule ? 'rule' : 'user');
+  const params = [];
+  const rows = list.map(([type, { field = null, from = null, to = null } = {}]) => {
+    params.push(task.id, task.project_id, by.userId ?? null, by.rule?.id ?? null, source, type, field, shortText(from), shortText(to));
+    return '(?, ?, ?, ?, ?, ?, ?, ?, ?)';
+  });
+  try {
+    await db.prepare(`
+      INSERT INTO task_events (task_id, project_id, actor_id, rule_id, source, type, field, old_value, new_value)
+      VALUES ${rows.join(', ')}
+    `).run(...params);
+  } catch (err) {
+    console.error('Could not save task history:', err.message);
+  }
+}
+
+async function userName(id) {
+  return id ? (await db.prepare('SELECT name FROM users WHERE id = ?').get(id))?.name ?? null : null;
+}
+async function sectionName(id) {
+  return id ? (await db.prepare('SELECT name FROM sections WHERE id = ?').get(id))?.name ?? null : null;
+}
+
+// Newest first. ?before=<event id> pages back; at most 100 at a time.
+app.get('/api/tasks/:id/events', requireUser, async (req, res) => {
+  const task = await findTask(req.params.id, req.user.id);
+  if (!task) return res.status(404).json({ error: 'Task not found' });
+  const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
+  const before = Number(req.query.before) || 2147483647;
+  res.json(await db.prepare(`
+    SELECT e.id, e.type, e.field, e.old_value, e.new_value, e.created_at, e.source, e.actor_id, e.rule_id,
+      u.name AS actor_name, r.trigger AS rule_trigger, r.action AS rule_action
+    FROM task_events e
+    LEFT JOIN users u ON u.id = e.actor_id
+    LEFT JOIN rules r ON r.id = e.rule_id
+    WHERE e.task_id = ? AND e.id < ?
+    ORDER BY e.id DESC LIMIT ?
+  `).all(task.id, before, limit));
+});
 
 function cleanDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
@@ -590,8 +807,9 @@ app.get('/api/projects/:id/tasks', requireUser, async (req, res) => {
 });
 
 async function projectTasks(projectId) {
-  return (await db.prepare(`SELECT ${TASK_FIELDS} FROM tasks t WHERE t.project_id = ? ORDER BY t.completed, t.id`)
+  const tasks = (await db.prepare(`SELECT ${TASK_FIELDS} FROM tasks t WHERE t.project_id = ? ORDER BY t.completed, t.id`)
     .all(projectId)).map(parseTask);
+  return withFieldValues(tasks, projectId); // custom field values: one more query for the whole project
 }
 
 app.post('/api/projects/:id/tasks', requireUser, async (req, res) => {
@@ -599,6 +817,7 @@ app.post('/api/projects/:id/tasks', requireUser, async (req, res) => {
   if (!project) return res.status(404).json({ error: 'Project not found' });
   const title = String(req.body.title || '').trim();
   if (!title) return res.status(400).json({ error: 'Task title is required' });
+  if (title.length > MAX_NAME) return tooLong(res, 'Task title', MAX_NAME);
 
   // No section given (list view): use the project's first section
   const sections = await ensureSections(project.id);
@@ -607,8 +826,11 @@ app.post('/api/projects/:id/tasks', requireUser, async (req, res) => {
   const { lastInsertRowid } = await db.prepare(`
     INSERT INTO tasks (project_id, title, due_date, section_id, position) VALUES (?, ?, ?, ?, ?)
   `).run(project.id, title, cleanDate(req.body.due_date), section.id, await nextTaskPosition(section.id));
-  await applyRules(Number(lastInsertRowid), [{ type: 'added', sectionId: section.id }]);
-  res.status(201).json(await findTask(lastInsertRowid, req.user.id));
+  const taskId = Number(lastInsertRowid);
+  await logEvent({ id: taskId, project_id: project.id }, byUser(req), 'created');
+  await applyRules(taskId, [{ type: 'added', sectionId: section.id }]);
+  liveProject(req, project.id, 'tasks', { taskId });
+  res.status(201).json(await findTask(taskId, req.user.id));
 });
 
 // Drag and drop: put a task at `index` inside `section_id`, then renumber that column
@@ -630,7 +852,11 @@ app.post('/api/tasks/:id/move', requireUser, async (req, res) => {
     UPDATE tasks SET section_id = ?, position = x.n - 1
     FROM unnest(?::int[]) WITH ORDINALITY AS x(id, n) WHERE tasks.id = x.id
   `).run(section.id, ids);
-  if (section.id !== task.section_id) await applyRules(task.id, [{ type: 'moved', sectionId: section.id }]);
+  if (section.id !== task.section_id) {
+    await logEvent(task, byUser(req), 'changed', { field: 'section', from: await sectionName(task.section_id), to: section.name });
+    await applyRules(task.id, [{ type: 'moved', sectionId: section.id }]);
+  }
+  liveProject(req, task.project_id, 'tasks', { taskId: task.id, sectionId: section.id });
   res.json(await projectTasks(task.project_id));
 });
 
@@ -641,6 +867,8 @@ app.patch('/api/tasks/:id', requireUser, async (req, res) => {
   const title = b.title !== undefined ? String(b.title).trim() : task.title;
   if (!title) return res.status(400).json({ error: 'Task title is required' });
   const notes = b.notes !== undefined ? String(b.notes) : task.notes;
+  if (b.title !== undefined && title.length > MAX_NAME) return tooLong(res, 'Task title', MAX_NAME);
+  if (b.notes !== undefined && notes.length > MAX_NOTES) return tooLong(res, 'Task notes', MAX_NOTES);
   const due = b.due_date !== undefined ? cleanDate(b.due_date) : task.due_date;
   // Start date: only with a due date, never after it, and a one-day task keeps none
   let start = b.start_date !== undefined ? cleanDate(b.start_date) : task.start_date;
@@ -687,21 +915,59 @@ app.patch('/api/tasks/:id', requireUser, async (req, res) => {
     }
   });
 
+  // History: one event per field that really changed (before rules add their own), saved in one query
+  const changes = [];
+  if (title !== task.title) changes.push(['changed', { field: 'title', from: task.title, to: title }]);
+  if ((notes ?? '') !== (task.notes ?? '')) changes.push(['changed', { field: 'notes' }]);
+  if (completed !== task.completed) changes.push([completed ? 'completed' : 'uncompleted']);
+  if (due !== task.due_date) changes.push(['changed', { field: 'due_date', from: task.due_date, to: due }]);
+  if (start !== task.start_date) changes.push(['changed', { field: 'start_date', from: task.start_date, to: start }]);
+  if (assigneeId !== task.assignee_id) {
+    changes.push(['changed', { field: 'assignee', from: task.assignee_name, to: await userName(assigneeId) }]);
+  }
+  if (priority !== task.priority) changes.push(['changed', { field: 'priority', from: task.priority, to: priority }]);
+  if (repeat !== task.repeat) changes.push(['changed', { field: 'repeat', from: task.repeat, to: repeat }]);
+  if (Array.isArray(b.tag_ids)) {
+    const before = new Set(task.tag_ids);
+    const after = new Set((await db.prepare('SELECT tag_id FROM task_tags WHERE task_id = ?').all(task.id)).map((r) => r.tag_id));
+    const changedIds = [...before, ...after].filter((id) => before.has(id) !== after.has(id));
+    if (changedIds.length) {
+      const names = new Map((await db.prepare('SELECT id, name FROM tags WHERE id = ANY(?::int[])').all(changedIds)).map((t) => [t.id, t.name]));
+      for (const id of changedIds) changes.push([after.has(id) ? 'tag_added' : 'tag_removed', { field: 'tag', to: names.get(id) ?? null }]);
+    }
+  }
+  await logEvents(task, byUser(req), changes);
+  // Other tabs can start refetching now; completing may run rules, which send one more event below.
+  // full: true tells tabs to reload the whole list, not just this task: (un)completing it
+  // changes the "blocked" badge of the tasks it blocks, and rules or repeats may add tasks.
+  liveProject(req, task.project_id, 'tasks', { taskId: task.id, full: completed !== task.completed });
+
   const where = { projectId: task.project_id, taskId: task.id };
   if (assigneeId && assigneeId !== task.assignee_id) await notify(assigneeId, req.user.id, 'assigned', where);
-  if (completed && !task.completed && assigneeId) await notify(assigneeId, req.user.id, 'completed', where);
-  if (completed && !task.completed) {
-    await applyRules(task.id, [{ type: 'completed' }]);
-    if (repeat) await repeatTask(task.id);
+  if (completed && !task.completed && await afterCompleted(task.id, req.user.id)) {
+    liveProject(req, task.project_id, 'tasks', { taskId: task.id, full: true });
   }
 
   res.json(await findTask(task.id, req.user.id));
 });
 
+// Everything that happens when a task becomes completed (by a person or by a rule):
+// tell the assignee, run "completed" rules, and create the next copy of a repeating task.
+// Rules pass runRules: false, because rule actions never set off other rules (no loops).
+// Returns true if a rule or the repeat changed something (so live updates send one more event).
+async function afterCompleted(taskId, actorId, { runRules = true } = {}) {
+  const t = await db.prepare('SELECT id, project_id, assignee_id FROM tasks WHERE id = ?').get(taskId);
+  if (!t) return false;
+  if (t.assignee_id) await notify(t.assignee_id, actorId, 'completed', { projectId: t.project_id, taskId: t.id });
+  const ruled = runRules ? await applyRules(t.id, [{ type: 'completed' }]) : false;
+  const repeated = await repeatTask(t.id, actorId); // does nothing unless the task repeats
+  return ruled || repeated;
+}
+
 app.get('/api/tasks/:id', requireUser, async (req, res) => {
   const task = await findTask(req.params.id, req.user.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
-  res.json(task);
+  res.json((await withFieldValues([task]))[0]);
 });
 
 app.delete('/api/tasks/:id', requireUser, async (req, res) => {
@@ -709,7 +975,575 @@ app.delete('/api/tasks/:id', requireUser, async (req, res) => {
   if (!task) return res.status(404).json({ error: 'Task not found' });
   await db.prepare('DELETE FROM tasks WHERE id = ?').run(task.id);
   sweepUploads();
+  liveProject(req, task.project_id, 'tasks', { taskId: task.id, deleted: true });
   res.json({ ok: true });
+});
+
+// ---------- Bulk edit ----------
+// POST /api/tasks/bulk { taskIds, action, value } changes up to 200 tasks in one
+// transaction. Every task must be in a project the user is a member of.
+// Actions: complete (value true/false), section (section id), assign (user id or null),
+// due ('YYYY-MM-DD' or null), priority, tag / untag (tag id), delete, and
+// restore ({ field, rows }) which Undo uses to put the old values back.
+
+const MAX_BULK = 200;
+const bulkLimit = makeLimiter(60, 60 * 1000);
+const BULK_ACTIONS = ['complete', 'section', 'assign', 'due', 'priority', 'tag', 'untag', 'delete', 'restore', 'field'];
+const RESTORE_FIELDS = ['completed', 'section', 'assignee', 'due', 'priority'];
+
+async function bulkTasks(ids, userId) {
+  return (await db.prepare(`
+    SELECT ${TASK_FIELDS} FROM tasks t
+    JOIN project_members m ON m.project_id = t.project_id AND m.user_id = ?
+    WHERE t.id = ANY(?::int[])
+  `).all(userId, ids)).map(parseTask);
+}
+
+// One history entry list per task: what changed between `a` (before) and `b` (after)
+function bulkChanges(a, b, names) {
+  const list = [];
+  if (b.completed !== a.completed) list.push([b.completed ? 'completed' : 'uncompleted']);
+  if (b.section_id !== a.section_id) list.push(['changed', { field: 'section', from: names.sections.get(a.section_id) ?? null, to: names.sections.get(b.section_id) ?? null }]);
+  if (b.due_date !== a.due_date) list.push(['changed', { field: 'due_date', from: a.due_date, to: b.due_date }]);
+  if (b.start_date !== a.start_date) list.push(['changed', { field: 'start_date', from: a.start_date, to: b.start_date }]);
+  if (b.assignee_id !== a.assignee_id) list.push(['changed', { field: 'assignee', from: a.assignee_name, to: b.assignee_name }]);
+  if (b.priority !== a.priority) list.push(['changed', { field: 'priority', from: a.priority, to: b.priority }]);
+  const before = new Set(a.tag_ids);
+  const after = new Set(b.tag_ids);
+  for (const id of [...before, ...after]) {
+    if (before.has(id) !== after.has(id)) list.push([after.has(id) ? 'tag_added' : 'tag_removed', { field: 'tag', to: names.tags.get(id) ?? null }]);
+  }
+  return list;
+}
+
+app.post('/api/tasks/bulk', requireUser, async (req, res) => {
+  if (!bulkLimit(`bulk:${req.user.id}`)) return res.status(429).json({ error: 'Too many bulk changes. Wait a minute and try again.' });
+  const { action, value } = req.body || {};
+  if (!BULK_ACTIONS.includes(action)) return res.status(400).json({ error: 'Unknown bulk action' });
+  if (!Array.isArray(req.body.taskIds) || !req.body.taskIds.length) return res.status(400).json({ error: 'Pick at least one task' });
+  const ids = [...new Set(req.body.taskIds.map(Number))];
+  if (ids.length > MAX_BULK) return res.status(400).json({ error: `At most ${MAX_BULK} tasks at a time` });
+  if (ids.some((id) => !Number.isInteger(id) || id <= 0 || id > 2147483647)) return res.status(400).json({ error: 'Invalid task id' });
+
+  const tasks = await bulkTasks(ids, req.user.id);
+  if (tasks.length !== ids.length) return res.status(404).json({ error: 'Some of these tasks were not found' });
+  const projectIds = [...new Set(tasks.map((t) => t.project_id))];
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const now = new Date().toISOString();
+  if (action === 'field') return bulkField(req, res, tasks, value);
+
+  // Check the value before anything is written
+  let section = null;
+  let assigneeId = null;
+  let due = null;
+  let priority = null;
+  let tagId = null;
+  let restore = null;
+  if (action === 'section') {
+    section = await findSection(value, req.user.id);
+    if (!section || tasks.some((t) => t.project_id !== section.project_id)) return res.status(400).json({ error: 'Invalid section' });
+  } else if (action === 'assign') {
+    assigneeId = value === null || value === '' || value === undefined ? null : Number(value);
+    if (assigneeId !== null) {
+      const ok = await db.prepare('SELECT COUNT(*) AS n FROM project_members WHERE user_id = ? AND project_id = ANY(?::int[])').get(assigneeId, projectIds);
+      if (!Number.isInteger(assigneeId) || ok.n !== projectIds.length) return res.status(400).json({ error: 'That person is not in this project' });
+    }
+  } else if (action === 'due') {
+    due = value ? cleanDate(value) : null;
+    if (value && !due) return res.status(400).json({ error: 'Invalid date' });
+  } else if (action === 'priority') {
+    priority = PRIORITIES.includes(value) ? value : null;
+  } else if (action === 'tag' || action === 'untag') {
+    tagId = Number(value);
+    const tag = Number.isInteger(tagId) ? await db.prepare('SELECT id, user_id FROM tags WHERE id = ?').get(tagId) : null;
+    if (!tag) return res.status(400).json({ error: 'Tag not found' });
+    if (action === 'tag' && tag.user_id !== req.user.id) {
+      // Someone else's tag: only where it is already used in that project (same rule as one task)
+      const used = await db.prepare(`
+        SELECT COUNT(DISTINCT x.project_id) AS n FROM task_tags tt JOIN tasks x ON x.id = tt.task_id
+        WHERE tt.tag_id = ? AND x.project_id = ANY(?::int[])
+      `).get(tagId, projectIds);
+      if (used.n !== projectIds.length) return res.status(400).json({ error: 'Tag not found' });
+    }
+  } else if (action === 'restore') {
+    const field = value?.field;
+    const rows = Array.isArray(value?.rows) ? value.rows : null;
+    if (!RESTORE_FIELDS.includes(field) || !rows || rows.length !== ids.length) return res.status(400).json({ error: 'Invalid restore' });
+    restore = { field, rows: [] };
+    for (const r of rows) {
+      const task = byId.get(Number(r?.id));
+      if (!task) return res.status(400).json({ error: 'Invalid restore' });
+      if (field === 'completed') restore.rows.push({ id: task.id, completed: r.completed ? 1 : 0 });
+      else if (field === 'section') {
+        const s = await findSection(r.section_id, req.user.id);
+        if (!s || s.project_id !== task.project_id) return res.status(400).json({ error: 'Invalid section' });
+        restore.rows.push({ id: task.id, section_id: s.id, position: Math.max(0, Math.min(Number(r.position) || 0, 1e6)) });
+      } else if (field === 'assignee') {
+        const a = r.assignee_id === null || r.assignee_id === undefined ? null : Number(r.assignee_id);
+        if (a !== null && !(await isMember(task.project_id, a))) return res.status(400).json({ error: 'That person is not in this project' });
+        restore.rows.push({ id: task.id, assignee_id: a });
+      } else if (field === 'due') {
+        const d = r.due_date ? cleanDate(r.due_date) : null;
+        let s = d && r.start_date ? cleanDate(r.start_date) : null;
+        if (s && (s >= d)) s = null;
+        restore.rows.push({ id: task.id, due_date: d, start_date: s });
+      } else if (field === 'priority') {
+        restore.rows.push({ id: task.id, priority: PRIORITIES.includes(r.priority) ? r.priority : null });
+      }
+    }
+  }
+
+  if (action === 'delete') {
+    await db.prepare('DELETE FROM tasks WHERE id = ANY(?::int[])').run(ids);
+    sweepUploads();
+    for (const pid of projectIds) liveProject(req, pid, 'tasks', { full: true, deleted: true });
+    return res.json({ ok: true, deleted: ids.length });
+  }
+
+  await transaction(async () => {
+    if (action === 'complete') {
+      const done = value === false ? 0 : 1;
+      await db.prepare(`
+        UPDATE tasks SET completed = ?::int, completed_at = CASE WHEN ?::int = 1 THEN COALESCE(completed_at, ?) ELSE NULL END
+        WHERE id = ANY(?::int[]) AND completed <> ?::int
+      `).run(done, done, now, ids, done);
+    } else if (action === 'section') {
+      // Moved tasks go to the end of the section, keeping their order on screen
+      const order = [...tasks].sort((a, b) => a.section_id - b.section_id || a.position - b.position || a.id - b.id).map((t) => t.id);
+      const base = await nextTaskPosition(section.id);
+      await db.prepare(`
+        UPDATE tasks SET section_id = ?, position = ? + x.n - 1
+        FROM unnest(?::int[]) WITH ORDINALITY AS x(id, n) WHERE tasks.id = x.id
+      `).run(section.id, base, order);
+    } else if (action === 'assign') {
+      await db.prepare(`
+        UPDATE tasks SET assigned_by = CASE WHEN ?::int IS NULL THEN NULL WHEN assignee_id IS DISTINCT FROM ?::int THEN ?::int ELSE assigned_by END,
+          assignee_id = ?::int
+        WHERE id = ANY(?::int[])
+      `).run(assigneeId, assigneeId, req.user.id, assigneeId, ids);
+    } else if (action === 'due') {
+      // Same rules as one task: no start date without a due date, and never on or after it
+      await db.prepare(`
+        UPDATE tasks SET due_date = ?::text,
+          start_date = CASE WHEN ?::text IS NULL OR start_date IS NULL OR start_date >= ?::text THEN NULL ELSE start_date END
+        WHERE id = ANY(?::int[])
+      `).run(due, due, due, ids);
+    } else if (action === 'priority') {
+      await db.prepare('UPDATE tasks SET priority = ?::text WHERE id = ANY(?::int[])').run(priority, ids);
+    } else if (action === 'tag') {
+      await db.prepare('INSERT INTO task_tags (task_id, tag_id) SELECT x, ?::int FROM unnest(?::int[]) AS x ON CONFLICT DO NOTHING').run(tagId, ids);
+    } else if (action === 'untag') {
+      await db.prepare('DELETE FROM task_tags WHERE tag_id = ? AND task_id = ANY(?::int[])').run(tagId, ids);
+    } else if (action === 'restore') {
+      const json = JSON.stringify(restore.rows);
+      if (restore.field === 'completed') {
+        await db.prepare(`
+          UPDATE tasks SET completed = r.completed, completed_at = CASE WHEN r.completed = 1 THEN COALESCE(tasks.completed_at, ?) ELSE NULL END
+          FROM jsonb_to_recordset(?::jsonb) AS r(id int, completed int) WHERE tasks.id = r.id
+        `).run(now, json);
+      } else if (restore.field === 'section') {
+        await db.prepare(`
+          UPDATE tasks SET section_id = r.section_id, position = r.position
+          FROM jsonb_to_recordset(?::jsonb) AS r(id int, section_id int, position int) WHERE tasks.id = r.id
+        `).run(json);
+      } else if (restore.field === 'assignee') {
+        await db.prepare(`
+          UPDATE tasks SET assigned_by = CASE WHEN r.assignee_id IS NULL THEN NULL WHEN tasks.assignee_id IS DISTINCT FROM r.assignee_id THEN ?::int ELSE tasks.assigned_by END,
+            assignee_id = r.assignee_id
+          FROM jsonb_to_recordset(?::jsonb) AS r(id int, assignee_id int) WHERE tasks.id = r.id
+        `).run(req.user.id, json);
+      } else if (restore.field === 'due') {
+        await db.prepare(`
+          UPDATE tasks SET due_date = r.due_date, start_date = r.start_date
+          FROM jsonb_to_recordset(?::jsonb) AS r(id int, due_date text, start_date text) WHERE tasks.id = r.id
+        `).run(json);
+      } else if (restore.field === 'priority') {
+        await db.prepare(`
+          UPDATE tasks SET priority = r.priority
+          FROM jsonb_to_recordset(?::jsonb) AS r(id int, priority text) WHERE tasks.id = r.id
+        `).run(json);
+      }
+    }
+  });
+
+  // History, then live events (once per project), then notifications and completion work
+  const after = await bulkTasks(ids, req.user.id);
+  const sectionIds = [...new Set([...tasks, ...after].map((t) => t.section_id))];
+  const tagIds = [...new Set([...tasks, ...after].flatMap((t) => t.tag_ids))];
+  const names = {
+    sections: new Map((await db.prepare('SELECT id, name FROM sections WHERE id = ANY(?::int[])').all(sectionIds)).map((s) => [s.id, s.name])),
+    tags: new Map(tagIds.length ? (await db.prepare('SELECT id, name FROM tags WHERE id = ANY(?::int[])').all(tagIds)).map((t) => [t.id, t.name]) : []),
+  };
+  await Promise.all(after.map((t) => logEvents(t, byUser(req), bulkChanges(byId.get(t.id), t, names))));
+  for (const pid of projectIds) liveProject(req, pid, 'tasks', { full: true });
+
+  const followUp = new Set();
+  for (const t of after) {
+    const old = byId.get(t.id);
+    if (t.assignee_id && t.assignee_id !== old.assignee_id) await notify(t.assignee_id, req.user.id, 'assigned', { projectId: t.project_id, taskId: t.id });
+    if (t.completed && !old.completed && await afterCompleted(t.id, req.user.id)) followUp.add(t.project_id);
+  }
+  for (const pid of followUp) liveProject(req, pid, 'tasks', { full: true });
+
+  res.json({ tasks: followUp.size ? await bulkTasks(ids, req.user.id) : after });
+});
+
+// Bulk action "field": value = { field_id, value } sets one custom field on every task,
+// or { field_id, rows: [{ id, value }] } puts back each task's own value (Undo).
+// All tasks must be in the field's project.
+async function bulkField(req, res, tasks, body) {
+  const field = await findField(body?.field_id, req.user.id);
+  if (!field || tasks.some((t) => t.project_id !== field.project_id)) return res.status(400).json({ error: 'Field not found' });
+  const ids = tasks.map((t) => t.id);
+  const wanted = new Map(); // task id -> new value (null = empty)
+  if (Array.isArray(body.rows)) {
+    if (body.rows.length !== ids.length) return res.status(400).json({ error: 'Invalid restore' });
+    for (const r of body.rows) {
+      const id = Number(r?.id);
+      if (!ids.includes(id)) return res.status(400).json({ error: 'Invalid restore' });
+      const { value, error } = await cleanFieldValue(field, r.value);
+      if (error) return res.status(400).json({ error });
+      wanted.set(id, value);
+    }
+  } else {
+    const { value, error } = await cleanFieldValue(field, body.value);
+    if (error) return res.status(400).json({ error });
+    for (const id of ids) wanted.set(id, value);
+  }
+
+  const old = new Map((await db.prepare('SELECT task_id, value FROM task_field_values WHERE field_id = ? AND task_id = ANY(?::int[])')
+    .all(field.id, ids)).map((r) => [r.task_id, r.value]));
+  const changed = ids.filter((id) => !sameValue(old.get(id), wanted.get(id)));
+  const clear = changed.filter((id) => wanted.get(id) === null);
+  const set = changed.filter((id) => wanted.get(id) !== null).map((id) => ({ id, value: wanted.get(id) }));
+  await transaction(async () => {
+    if (clear.length) await db.prepare('DELETE FROM task_field_values WHERE field_id = ? AND task_id = ANY(?::int[])').run(field.id, clear);
+    if (set.length) {
+      await db.prepare(`
+        INSERT INTO task_field_values (task_id, field_id, value)
+        SELECT (r->>'id')::int, ?::int, r->'value' FROM jsonb_array_elements(?::jsonb) AS r
+        ON CONFLICT (task_id, field_id) DO UPDATE SET value = excluded.value
+      `).run(field.id, JSON.stringify(set));
+    }
+  });
+
+  if (changed.length) {
+    const people = field.type === 'person' ? await peopleNames([...old.values(), ...wanted.values()]) : undefined;
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    await Promise.all(changed.map((id) => logEvent(byId.get(id), byUser(req), 'changed', {
+      field: `cf:${field.name}`, from: fieldText(field, old.get(id) ?? null, people), to: fieldText(field, wanted.get(id), people),
+    })));
+    liveProject(req, field.project_id, 'tasks', { full: true });
+  }
+  res.json({ tasks: await withFieldValues(await bulkTasks(ids, req.user.id)) });
+}
+
+// ---------- Saved views ----------
+// A user's named view of a project: view type + filters + sort. One can be the default.
+
+const MAX_VIEW_NAME = 60;
+const SAVED_VIEW_TYPES = ['list', 'board', 'calendar', 'timeline'];
+const SAVED_SORTS = ['manual', 'due', 'priority', 'assignee', 'created', 'title'];
+const FILTER_KEYS = ['q', 'tag', 'priority', 'due', 'assignee', 'status', 'section'];
+const MAX_SAVED_VIEWS = 50;
+
+// Only known filter keys, as short strings
+function cleanFilters(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of FILTER_KEYS) {
+    if (raw[key] === undefined || raw[key] === null || raw[key] === '') continue;
+    out[key] = String(raw[key]).slice(0, 200);
+  }
+  // Custom field filters: cf_<field id> -> option id, person id, 'me', 'none', 'yes' or 'no'
+  let fieldFilters = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!/^cf_\d{1,10}$/.test(key) || value === undefined || value === null || value === '') continue;
+    if (++fieldFilters > MAX_FIELDS) break;
+    out[key] = String(value).slice(0, 40);
+  }
+  return out;
+}
+
+// Built-in sorts, or cf_<field id> for a custom field
+const cleanSort = (value) => (SAVED_SORTS.includes(value) || /^cf_\d{1,10}$/.test(String(value)) ? String(value) : 'manual');
+
+function findSavedView(id, userId) {
+  return db.prepare(`
+    SELECT v.* FROM saved_views v
+    JOIN project_members m ON m.project_id = v.project_id AND m.user_id = v.user_id
+    WHERE v.id = ? AND v.user_id = ?
+  `).get(id, userId);
+}
+
+const SAVED_VIEW_FIELDS = 'id, project_id, name, view, filters, sort, is_default, created_at';
+
+app.get('/api/projects/:id/views', requireUser, async (req, res) => {
+  const project = await findProject(req.params.id, req.user.id);
+  if (!project) return res.status(404).json({ error: 'Project not found' });
+  res.json(await db.prepare(`SELECT ${SAVED_VIEW_FIELDS} FROM saved_views WHERE user_id = ? AND project_id = ? ORDER BY name, id`)
+    .all(req.user.id, project.id));
+});
+
+app.post('/api/projects/:id/views', requireUser, async (req, res) => {
+  const project = await findProject(req.params.id, req.user.id);
+  if (!project) return res.status(404).json({ error: 'Project not found' });
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Give the view a name' });
+  if (name.length > MAX_VIEW_NAME) return tooLong(res, 'View name', MAX_VIEW_NAME);
+  const count = await db.prepare('SELECT COUNT(*) AS n FROM saved_views WHERE user_id = ? AND project_id = ?').get(req.user.id, project.id);
+  if (count.n >= MAX_SAVED_VIEWS) return res.status(400).json({ error: `At most ${MAX_SAVED_VIEWS} saved views per project` });
+  const view = SAVED_VIEW_TYPES.includes(b.view) ? b.view : 'list';
+  const sort = cleanSort(b.sort);
+  const isDefault = b.is_default ? 1 : 0;
+  const saved = await transaction(async () => {
+    if (isDefault) await db.prepare('UPDATE saved_views SET is_default = 0 WHERE user_id = ? AND project_id = ?').run(req.user.id, project.id);
+    return db.prepare(`
+      INSERT INTO saved_views (user_id, project_id, name, view, filters, sort, is_default) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?)
+      RETURNING ${SAVED_VIEW_FIELDS}
+    `).get(req.user.id, project.id, name, view, JSON.stringify(cleanFilters(b.filters)), sort, isDefault);
+  });
+  res.status(201).json(saved);
+});
+
+// Rename, change what it shows, or make it the default (is_default: true) / not (false)
+app.patch('/api/views/:id', requireUser, async (req, res) => {
+  const saved = await findSavedView(req.params.id, req.user.id);
+  if (!saved) return res.status(404).json({ error: 'View not found' });
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim() : saved.name;
+  if (!name) return res.status(400).json({ error: 'Give the view a name' });
+  if (name.length > MAX_VIEW_NAME) return tooLong(res, 'View name', MAX_VIEW_NAME);
+  const view = b.view !== undefined ? (SAVED_VIEW_TYPES.includes(b.view) ? b.view : 'list') : saved.view;
+  const sort = b.sort !== undefined ? cleanSort(b.sort) : saved.sort;
+  const filters = b.filters !== undefined ? cleanFilters(b.filters) : saved.filters;
+  const isDefault = b.is_default !== undefined ? (b.is_default ? 1 : 0) : saved.is_default;
+  const updated = await transaction(async () => {
+    if (isDefault && !saved.is_default) {
+      await db.prepare('UPDATE saved_views SET is_default = 0 WHERE user_id = ? AND project_id = ?').run(req.user.id, saved.project_id);
+    }
+    return db.prepare(`
+      UPDATE saved_views SET name = ?, view = ?, filters = ?::jsonb, sort = ?, is_default = ? WHERE id = ? AND user_id = ?
+      RETURNING ${SAVED_VIEW_FIELDS}
+    `).get(name, view, JSON.stringify(filters), sort, isDefault, saved.id, req.user.id);
+  });
+  res.json(updated);
+});
+
+app.delete('/api/views/:id', requireUser, async (req, res) => {
+  const saved = await findSavedView(req.params.id, req.user.id);
+  if (!saved) return res.status(404).json({ error: 'View not found' });
+  await db.prepare('DELETE FROM saved_views WHERE id = ? AND user_id = ?').run(saved.id, req.user.id);
+  res.json({ ok: true });
+});
+
+// ---------- Custom fields ----------
+// A project's own extra task fields. Every member of the project can add, rename,
+// reorder and delete them, like sections. Values live in task_field_values and reach
+// the browser as task.fields = { [fieldId]: value }, fetched with one query per list.
+
+const FIELD_TYPES = ['text', 'number', 'single_select', 'date', 'person', 'checkbox'];
+const MAX_FIELD_NAME = 60;
+const MAX_FIELD_TEXT = 1000;
+const MAX_FIELDS = 30;
+const MAX_FIELD_OPTIONS = 50;
+const FIELD_COLUMNS = 'id, project_id, name, type, options, position, created_at';
+
+function findField(fieldId, userId) {
+  return db.prepare(`
+    SELECT f.* FROM custom_fields f
+    JOIN project_members m ON m.project_id = f.project_id AND m.user_id = ?
+    WHERE f.id = ?
+  `).get(userId, fieldId);
+}
+
+function projectFields(projectId) {
+  return db.prepare(`SELECT ${FIELD_COLUMNS} FROM custom_fields WHERE project_id = ? ORDER BY position, id`).all(projectId);
+}
+
+// Put task.fields on each task. With projectId, one query for the whole project.
+async function withFieldValues(tasks, projectId = null) {
+  if (!tasks.length) return tasks;
+  const rows = projectId
+    ? await db.prepare('SELECT v.task_id, v.field_id, v.value FROM task_field_values v JOIN tasks t ON t.id = v.task_id WHERE t.project_id = ?').all(projectId)
+    : await db.prepare('SELECT task_id, field_id, value FROM task_field_values WHERE task_id = ANY(?::int[])').all(tasks.map((t) => t.id));
+  const byTask = new Map();
+  for (const r of rows) {
+    if (!byTask.has(r.task_id)) byTask.set(r.task_id, {});
+    byTask.get(r.task_id)[r.field_id] = r.value;
+  }
+  for (const t of tasks) t.fields = byTask.get(t.id) || {};
+  return tasks;
+}
+
+// Select options: [{ id, name, color }]. Known ids are kept (so values stay attached),
+// new options get a fresh id, colors must come from the tag palette.
+function cleanOptions(raw) {
+  if (raw === undefined || raw === null) return { options: [] };
+  if (!Array.isArray(raw)) return { error: 'Options must be a list' };
+  if (raw.length > MAX_FIELD_OPTIONS) return { error: `At most ${MAX_FIELD_OPTIONS} options` };
+  const seen = new Set();
+  const options = [];
+  for (const [i, o] of raw.entries()) {
+    const name = String(o?.name ?? '').trim();
+    if (!name) return { error: 'Every option needs a name' };
+    if (name.length > MAX_FIELD_NAME) return { error: `Option names must be at most ${MAX_FIELD_NAME} characters` };
+    let id = typeof o?.id === 'string' && /^[a-z0-9]{1,16}$/.test(o.id) && !seen.has(o.id) ? o.id : null;
+    while (!id || seen.has(id)) id = randomBytes(4).toString('hex');
+    seen.add(id);
+    const color = TAG_COLORS.includes(o?.color) ? o.color : TAG_COLORS[i % TAG_COLORS.length];
+    options.push({ id, name, color });
+  }
+  return { options };
+}
+
+// Check a value for a field. Returns { value } (null = empty, the row is removed) or { error }.
+async function cleanFieldValue(field, raw) {
+  if (raw === null || raw === undefined || raw === '') return { value: null };
+  switch (field.type) {
+    case 'text': {
+      if (typeof raw !== 'string') return { error: 'Text expected' };
+      if (raw.length > MAX_FIELD_TEXT) return { error: `Text must be at most ${MAX_FIELD_TEXT} characters` };
+      return { value: raw.trim() || null };
+    }
+    case 'number': {
+      const n = typeof raw === 'number' ? raw : (typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN);
+      if (!Number.isFinite(n) || Math.abs(n) > 1e15) return { error: 'Not a valid number' };
+      return { value: n };
+    }
+    case 'date': {
+      const d = typeof raw === 'string' ? cleanDate(raw) : null;
+      return d ? { value: d } : { error: 'Not a valid date' };
+    }
+    case 'checkbox':
+      if (typeof raw !== 'boolean') return { error: 'true or false expected' };
+      return { value: raw ? true : null };
+    case 'single_select': {
+      if (typeof raw !== 'string' || !(field.options || []).some((o) => o.id === raw)) return { error: 'That option does not exist' };
+      return { value: raw };
+    }
+    case 'person': {
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id <= 0 || id > 2147483647 || !(await isMember(field.project_id, id))) {
+        return { error: 'That person is not in this project' };
+      }
+      return { value: id };
+    }
+    default:
+      return { error: 'Unknown field type' };
+  }
+}
+
+// A value as history text ("Doing", "Abdul Raheem", "Yes")
+function fieldText(field, value, people = new Map()) {
+  if (field.type === 'checkbox') return value ? 'Yes' : 'No';
+  if (value === null || value === undefined) return null;
+  if (field.type === 'single_select') return (field.options || []).find((o) => o.id === value)?.name ?? null;
+  if (field.type === 'person') return people.get(value) ?? 'Someone';
+  return String(value);
+}
+
+async function peopleNames(ids) {
+  const list = [...new Set(ids.filter((id) => Number.isInteger(id)))];
+  if (!list.length) return new Map();
+  return new Map((await db.prepare('SELECT id, name FROM users WHERE id = ANY(?::int[])').all(list)).map((u) => [u.id, u.name]));
+}
+
+const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+app.get('/api/projects/:id/fields', requireUser, async (req, res) => {
+  const project = await findProject(req.params.id, req.user.id);
+  if (!project) return res.status(404).json({ error: 'Project not found' });
+  res.json(await projectFields(project.id));
+});
+
+app.post('/api/projects/:id/fields', requireUser, async (req, res) => {
+  const project = await findProject(req.params.id, req.user.id);
+  if (!project) return res.status(404).json({ error: 'Project not found' });
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Give the field a name' });
+  if (name.length > MAX_FIELD_NAME) return tooLong(res, 'Field name', MAX_FIELD_NAME);
+  if (!FIELD_TYPES.includes(b.type)) return res.status(400).json({ error: 'Unknown field type' });
+  const { options, error } = b.type === 'single_select' ? cleanOptions(b.options) : { options: [] };
+  if (error) return res.status(400).json({ error });
+  const count = await db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(position), -1) + 1 AS pos FROM custom_fields WHERE project_id = ?').get(project.id);
+  if (count.n >= MAX_FIELDS) return res.status(400).json({ error: `At most ${MAX_FIELDS} fields per project` });
+  const field = await db.prepare(`
+    INSERT INTO custom_fields (project_id, name, type, options, position) VALUES (?, ?, ?, ?::jsonb, ?)
+    RETURNING ${FIELD_COLUMNS}
+  `).get(project.id, name, b.type, JSON.stringify(options), count.pos);
+  liveProject(req, project.id, 'fields');
+  res.status(201).json(field);
+});
+
+// Rename, edit options, or move to `position` (0-based index among the project's fields)
+app.patch('/api/fields/:id', requireUser, async (req, res) => {
+  const field = await findField(req.params.id, req.user.id);
+  if (!field) return res.status(404).json({ error: 'Field not found' });
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim() : field.name;
+  if (!name) return res.status(400).json({ error: 'Give the field a name' });
+  if (name.length > MAX_FIELD_NAME) return tooLong(res, 'Field name', MAX_FIELD_NAME);
+  let options = field.options;
+  if (b.options !== undefined) {
+    if (field.type !== 'single_select') return res.status(400).json({ error: 'Only single select fields have options' });
+    const cleaned = cleanOptions(b.options);
+    if (cleaned.error) return res.status(400).json({ error: cleaned.error });
+    options = cleaned.options;
+  }
+  await transaction(async () => {
+    await db.prepare('UPDATE custom_fields SET name = ?, options = ?::jsonb WHERE id = ?').run(name, JSON.stringify(options), field.id);
+    // Values that pointed at a removed option become empty
+    if (b.options !== undefined) {
+      await db.prepare("DELETE FROM task_field_values WHERE field_id = ? AND NOT ((value #>> '{}') = ANY(?::text[]))")
+        .run(field.id, options.map((o) => o.id));
+    }
+    if (b.position !== undefined) {
+      const ids = (await db.prepare('SELECT id FROM custom_fields WHERE project_id = ? AND id <> ? ORDER BY position, id').all(field.project_id, field.id)).map((r) => r.id);
+      ids.splice(Math.max(0, Math.min(Number(b.position) || 0, ids.length)), 0, field.id);
+      await db.prepare(`
+        UPDATE custom_fields SET position = x.n - 1 FROM unnest(?::int[]) WITH ORDINALITY AS x(id, n) WHERE custom_fields.id = x.id
+      `).run(ids);
+    }
+  });
+  liveProject(req, field.project_id, 'fields');
+  res.json(await db.prepare(`SELECT ${FIELD_COLUMNS} FROM custom_fields WHERE id = ?`).get(field.id));
+});
+
+app.delete('/api/fields/:id', requireUser, async (req, res) => {
+  const field = await findField(req.params.id, req.user.id);
+  if (!field) return res.status(404).json({ error: 'Field not found' });
+  await db.prepare('DELETE FROM custom_fields WHERE id = ?').run(field.id);
+  liveProject(req, field.project_id, 'fields');
+  res.json({ ok: true });
+});
+
+// Set (or clear, with value null) one field on one task
+app.put('/api/tasks/:id/fields/:fieldId', requireUser, async (req, res) => {
+  const task = await findTask(req.params.id, req.user.id);
+  if (!task) return res.status(404).json({ error: 'Task not found' });
+  const field = await findField(req.params.fieldId, req.user.id);
+  if (!field || field.project_id !== task.project_id) return res.status(404).json({ error: 'Field not found' });
+  const { value, error } = await cleanFieldValue(field, req.body?.value);
+  if (error) return res.status(400).json({ error });
+  const old = (await db.prepare('SELECT value FROM task_field_values WHERE task_id = ? AND field_id = ?').get(task.id, field.id))?.value ?? null;
+  if (!sameValue(old, value)) {
+    if (value === null) {
+      await db.prepare('DELETE FROM task_field_values WHERE task_id = ? AND field_id = ?').run(task.id, field.id);
+    } else {
+      await db.prepare(`
+        INSERT INTO task_field_values (task_id, field_id, value) VALUES (?, ?, ?::jsonb)
+        ON CONFLICT (task_id, field_id) DO UPDATE SET value = excluded.value
+      `).run(task.id, field.id, JSON.stringify(value));
+    }
+    const people = field.type === 'person' ? await peopleNames([old, value]) : undefined;
+    await logEvent(task, byUser(req), 'changed', { field: `cf:${field.name}`, from: fieldText(field, old, people), to: fieldText(field, value, people) });
+    liveProject(req, task.project_id, 'tasks', { taskId: task.id });
+  }
+  const [fresh] = await withFieldValues([await findTask(task.id, req.user.id)]);
+  res.json(fresh);
 });
 
 // ---------- My Tasks and search (across all projects) ----------
@@ -792,6 +1626,8 @@ app.post('/api/tasks/:id/subtasks', requireUser, async (req, res) => {
     .get(task.id);
   const { lastInsertRowid } = await db.prepare('INSERT INTO subtasks (task_id, title, position) VALUES (?, ?, ?)')
     .run(task.id, title, pos);
+  await logEvent(task, byUser(req), 'subtask_added', { field: 'subtask', to: title });
+  liveProject(req, task.project_id, 'tasks', { taskId: task.id, part: 'subtasks' });
   res.status(201).json(await findSubtask(lastInsertRowid, req.user.id));
 });
 
@@ -802,6 +1638,11 @@ app.patch('/api/subtasks/:id', requireUser, async (req, res) => {
   if (!title) return res.status(400).json({ error: 'Subtask title is required' });
   const completed = req.body.completed !== undefined ? (req.body.completed ? 1 : 0) : sub.completed;
   await db.prepare('UPDATE subtasks SET title = ?, completed = ? WHERE id = ?').run(title, completed, sub.id);
+  const parent = await db.prepare('SELECT id, project_id FROM tasks WHERE id = ?').get(sub.task_id);
+  if (completed !== sub.completed) {
+    await logEvent(parent, byUser(req), completed ? 'subtask_completed' : 'subtask_uncompleted', { field: 'subtask', to: title });
+  }
+  liveProject(req, parent.project_id, 'tasks', { taskId: parent.id, part: 'subtasks' });
   res.json(await findSubtask(sub.id, req.user.id));
 });
 
@@ -809,6 +1650,8 @@ app.delete('/api/subtasks/:id', requireUser, async (req, res) => {
   const sub = await findSubtask(req.params.id, req.user.id);
   if (!sub) return res.status(404).json({ error: 'Subtask not found' });
   await db.prepare('DELETE FROM subtasks WHERE id = ?').run(sub.id);
+  const parent = await db.prepare('SELECT id, project_id FROM tasks WHERE id = ?').get(sub.task_id);
+  if (parent) liveProject(req, parent.project_id, 'tasks', { taskId: parent.id, part: 'subtasks' });
   res.json({ ok: true });
 });
 
@@ -863,6 +1706,36 @@ app.get('/api/tasks/:id/comments', requireUser, async (req, res) => {
   `).all(task.id));
 });
 
+// Finds who an "@Name" comment mentions. At each "@" the longest matching name wins
+// (full name before first name), the name must end at a word boundary ("@Al" never
+// matches "@Alex"), and a first name shared by several members mentions nobody.
+function findMentions(body, members) {
+  const lower = body.toLowerCase();
+  const isWordChar = (ch) => !!ch && /[\p{L}\p{N}_]/u.test(ch);
+  const candidates = [];
+  for (const m of members) {
+    const full = String(m.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!full) continue;
+    candidates.push({ id: m.id, text: full, full: true });
+    const first = full.split(' ')[0];
+    if (first !== full) candidates.push({ id: m.id, text: first, full: false });
+  }
+  const found = new Set();
+  for (let i = lower.indexOf('@'); i !== -1; i = lower.indexOf('@', i + 1)) {
+    // Collapse runs of spaces after the @ so "@Alex  Smith" still matches "alex smith"
+    const rest = lower.slice(i + 1, i + 1 + 400).replace(/\s+/g, ' ');
+    const hits = candidates.filter((c) => rest.startsWith(c.text) && !isWordChar(rest[c.text.length]));
+    if (!hits.length) continue;
+    const longest = Math.max(...hits.map((c) => c.text.length));
+    let best = hits.filter((c) => c.text.length === longest);
+    if (best.some((c) => c.full)) best = best.filter((c) => c.full);
+    const ids = new Set(best.map((c) => c.id));
+    // Exact full name: everyone with that name. First name only: just when it is unique.
+    if (best[0].full || ids.size === 1) for (const id of ids) found.add(id);
+  }
+  return [...found];
+}
+
 app.post('/api/tasks/:id/comments', requireUser, async (req, res) => {
   const task = await findTask(req.params.id, req.user.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
@@ -874,14 +1747,13 @@ app.post('/api/tasks/:id/comments', requireUser, async (req, res) => {
   const { lastInsertRowid } = await db.prepare('INSERT INTO comments (task_id, user_id, body) VALUES (?, ?, ?)')
     .run(task.id, req.user.id, body);
   // @Name mentions (full or first name of a project member) get their own notification
-  const lower = body.toLowerCase();
-  const mentioned = (await projectMembers(task.project_id)).filter((m) => lower.includes(`@${m.name.toLowerCase()}`)
-    || lower.includes(`@${m.name.split(/\s+/)[0].toLowerCase()}`)).map((m) => m.id);
+  const mentioned = findMentions(body, await projectMembers(task.project_id));
   for (const userId of mentioned) await notify(userId, req.user.id, 'mention', { projectId: task.project_id, taskId: task.id, body: body.slice(0, 140) });
   const recipients = new Set([task.assignee_id, ...earlier].filter((id) => !mentioned.includes(id)));
   for (const userId of recipients) {
     await notify(userId, req.user.id, 'comment', { projectId: task.project_id, taskId: task.id, body: body.slice(0, 140) });
   }
+  liveProject(req, task.project_id, 'comments', { taskId: task.id });
 
   res.status(201).json(await db.prepare(`SELECT ${COMMENT_FIELDS} FROM comments c JOIN users u ON u.id = c.user_id WHERE c.id = ?`)
     .get(lastInsertRowid));
@@ -890,7 +1762,7 @@ app.post('/api/tasks/:id/comments', requireUser, async (req, res) => {
 // Only the person who wrote a comment can delete it
 app.delete('/api/comments/:id', requireUser, async (req, res) => {
   const comment = await db.prepare(`
-    SELECT c.* FROM comments c
+    SELECT c.*, t.project_id FROM comments c
     JOIN tasks t ON t.id = c.task_id
     JOIN project_members m ON m.project_id = t.project_id AND m.user_id = ?
     WHERE c.id = ?
@@ -898,6 +1770,7 @@ app.delete('/api/comments/:id', requireUser, async (req, res) => {
   if (!comment) return res.status(404).json({ error: 'Comment not found' });
   if (comment.user_id !== req.user.id) return res.status(403).json({ error: 'You can only delete your own comments' });
   await db.prepare('DELETE FROM comments WHERE id = ?').run(comment.id);
+  liveProject(req, comment.project_id, 'comments', { taskId: comment.task_id });
   res.json({ ok: true });
 });
 
@@ -991,6 +1864,7 @@ async function notifyAttached(task, actorId, name) {
   let body = recent.body.endsWith('...') ? recent.body : `${recent.body}, ${name}`;
   if (body.length > 140) body = `${body.slice(0, 137)}...`;
   await db.prepare('UPDATE notifications SET body = ?, created_at = now_text() WHERE id = ?').run(body, recent.id);
+  sendLive(task.assignee_id, { type: 'inbox' });
 }
 
 app.get('/api/tasks/:id/attachments', requireUser, async (req, res) => {
@@ -1045,6 +1919,8 @@ app.post('/api/tasks/:id/attachments', requireUser, async (req, res) => {
     ).run(task.id, req.user.id, name, size, storedName);
 
     await notifyAttached(task, req.user.id, name);
+    await logEvent(task, byUser(req), 'attachment_added', { field: 'attachment', to: name });
+    liveProject(req, task.project_id, 'attachments', { taskId: task.id });
     res.status(201).json(withKind(await db.prepare(`
       SELECT ${ATTACHMENT_FIELDS} FROM attachments a LEFT JOIN users u ON u.id = a.user_id WHERE a.id = ?
     `).get(lastInsertRowid)));
@@ -1098,6 +1974,9 @@ app.delete('/api/attachments/:id', requireUser, async (req, res) => {
   }
   await db.prepare('DELETE FROM attachments WHERE id = ?').run(attachment.id);
   sweepUploads();
+  const attachedTo = { id: attachment.task_id, project_id: attachment.project_id };
+  await logEvent(attachedTo, byUser(req), 'attachment_removed', { field: 'attachment', to: attachment.name });
+  liveProject(req, attachment.project_id, 'attachments', { taskId: attachment.task_id });
   res.json({ ok: true });
 });
 
@@ -1141,6 +2020,7 @@ app.patch('/api/inbox/:id', requireUser, async (req, res) => {
   const bookmarked = b.bookmarked === undefined ? n.bookmarked : (b.bookmarked ? 1 : 0);
   await db.prepare('UPDATE notifications SET read_at = ?, archived_at = ?, bookmarked = ? WHERE id = ?')
     .run(archivedAt && !readAt ? now : readAt, archivedAt, bookmarked, n.id);
+  sendLive(req.user.id, { type: 'inbox' }); // your other tabs update their badge
   res.json(await db.prepare('SELECT id, read_at, archived_at, bookmarked FROM notifications WHERE id = ?').get(n.id));
 });
 
@@ -1148,6 +2028,7 @@ app.patch('/api/inbox/:id', requireUser, async (req, res) => {
 app.post('/api/inbox/archive-all', requireUser, async (req, res) => {
   const { changes } = await db.prepare('UPDATE notifications SET archived_at = now_text(), read_at = COALESCE(read_at, now_text()) WHERE user_id = ? AND archived_at IS NULL')
     .run(req.user.id);
+  sendLive(req.user.id, { type: 'inbox' });
   res.json({ archived: changes });
 });
 
@@ -1159,6 +2040,7 @@ app.post('/api/inbox/read', requireUser, async (req, res) => {
   } else {
     await db.prepare('UPDATE notifications SET read_at = now_text() WHERE user_id = ? AND read_at IS NULL').run(req.user.id);
   }
+  sendLive(req.user.id, { type: 'inbox' });
   res.json({ ok: true });
 });
 
@@ -1176,14 +2058,16 @@ function shiftDate(key, repeat) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-async function repeatTask(taskId) {
+async function repeatTask(taskId, actorId = null) {
   const t = await db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
-  if (!t?.repeat) return;
+  if (!t?.repeat) return false;
   const due = t.due_date ? shiftDate(t.due_date, t.repeat) : shiftDate(new Date().toISOString().slice(0, 10), t.repeat);
-  await db.prepare(`INSERT INTO tasks (project_id, title, notes, section_id, position, priority, assignee_id, assigned_by, due_date, start_date, repeat)
+  const { lastInsertRowid } = await db.prepare(`INSERT INTO tasks (project_id, title, notes, section_id, position, priority, assignee_id, assigned_by, due_date, start_date, repeat)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(t.project_id, t.title, t.notes, t.section_id, await nextTaskPosition(t.section_id), t.priority,
     t.assignee_id, t.assigned_by, due, shiftDate(t.start_date, t.repeat), t.repeat);
   await db.prepare('UPDATE tasks SET repeat = NULL WHERE id = ?').run(t.id);
+  await logEvent({ id: Number(lastInsertRowid), project_id: t.project_id }, { source: 'repeat', userId: actorId }, 'created');
+  return true;
 }
 
 // ---------- Dependencies ("blocked by") ----------
@@ -1212,14 +2096,24 @@ app.post('/api/tasks/:id/dependencies', requireUser, async (req, res) => {
     SELECT 1 FROM waits WHERE id = ? LIMIT 1
   `).get(blocker.id, task.id);
   if (circle) return res.status(400).json({ error: 'That would make the two tasks wait on each other' });
-  await db.prepare('INSERT INTO task_dependencies (task_id, blocked_by_id) VALUES (?, ?) ON CONFLICT DO NOTHING').run(task.id, blocker.id);
+  const { changes } = await db.prepare('INSERT INTO task_dependencies (task_id, blocked_by_id) VALUES (?, ?) ON CONFLICT DO NOTHING')
+    .run(task.id, blocker.id);
+  if (changes) {
+    await logEvent(task, byUser(req), 'dependency_added', { field: 'dependency', to: blocker.title });
+    liveProject(req, task.project_id, 'tasks', { taskId: task.id, part: 'dependencies' });
+  }
   res.status(201).json({ ok: true });
 });
 
 app.delete('/api/tasks/:id/dependencies/:otherId', requireUser, async (req, res) => {
   const task = await findTask(req.params.id, req.user.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
-  await db.prepare('DELETE FROM task_dependencies WHERE task_id = ? AND blocked_by_id = ?').run(task.id, req.params.otherId);
+  const other = await db.prepare('SELECT title FROM tasks WHERE id = ?').get(req.params.otherId);
+  const { changes } = await db.prepare('DELETE FROM task_dependencies WHERE task_id = ? AND blocked_by_id = ?').run(task.id, req.params.otherId);
+  if (changes) {
+    await logEvent(task, byUser(req), 'dependency_removed', { field: 'dependency', to: other?.title ?? null });
+    liveProject(req, task.project_id, 'tasks', { taskId: task.id, part: 'dependencies' });
+  }
   res.json({ ok: true });
 });
 
@@ -1298,6 +2192,7 @@ app.post('/api/projects/:id/status', requireUser, async (req, res) => {
   for (const m of await projectMembers(project.id)) {
     await notify(m.id, req.user.id, 'status', { projectId: project.id, body: `${STATUS_NAMES[status]}${body ? `: ${body.slice(0, 120)}` : ''}` });
   }
+  liveProject(req, project.id, 'project');
   res.status(201).json(await findProject(project.id, req.user.id));
 });
 
@@ -1443,35 +2338,58 @@ app.delete('/api/goals/:id', requireUser, async (req, res) => {
 const RULE_TRIGGERS = ['added', 'moved', 'completed'];
 const RULE_ACTIONS = ['complete', 'move', 'assign', 'priority', 'due'];
 
+// Returns true if any rule changed the task
 async function applyRules(taskId, events) {
   const task = await db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
-  if (!task) return;
+  if (!task) return false;
   const rules = await db.prepare('SELECT * FROM rules WHERE project_id = ? AND enabled = 1 ORDER BY id').all(task.project_id);
+  let changed = false;
+  // Every rule action that changes something records it in the history through this
+  const ruleChanged = (...args) => { changed = true; return logEvent(...args); };
   for (const rule of rules) {
     const hit = events.some((e) => (rule.trigger === 'added' && e.type === 'added')
       || (rule.trigger === 'completed' && e.type === 'completed')
       || (rule.trigger === 'moved' && (e.type === 'moved' || e.type === 'added') && e.sectionId === rule.trigger_value));
     if (!hit) continue;
     const v = rule.action_value;
+    const by = { rule }; // history shows the rule as the one who made the change
+    const now = await db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId); // earlier rules may have changed it
     if (rule.action === 'complete') {
-      await db.prepare('UPDATE tasks SET completed = 1, completed_at = ? WHERE id = ? AND completed = 0').run(new Date().toISOString(), taskId);
+      const { changes } = await db.prepare('UPDATE tasks SET completed = 1, completed_at = ? WHERE id = ? AND completed = 0')
+        .run(new Date().toISOString(), taskId);
+      // Same follow-up as a normal completion (notify, repeat), but without running rules again
+      if (changes) {
+        await ruleChanged(now, by, 'completed');
+        await afterCompleted(taskId, rule.created_by, { runRules: false });
+      }
     } else if (rule.action === 'move') {
-      const section = await db.prepare('SELECT id FROM sections WHERE id = ? AND project_id = ?').get(Number(v), task.project_id);
-      if (section) await db.prepare('UPDATE tasks SET section_id = ?, position = ? WHERE id = ?').run(section.id, await nextTaskPosition(section.id), taskId);
+      const section = await db.prepare('SELECT id, name FROM sections WHERE id = ? AND project_id = ?').get(Number(v), task.project_id);
+      if (section && section.id !== now.section_id) {
+        await db.prepare('UPDATE tasks SET section_id = ?, position = ? WHERE id = ?').run(section.id, await nextTaskPosition(section.id), taskId);
+        await ruleChanged(now, by, 'changed', { field: 'section', from: await sectionName(now.section_id), to: section.name });
+      }
     } else if (rule.action === 'assign') {
-      if (await isMember(task.project_id, Number(v))) {
+      if (await isMember(task.project_id, Number(v)) && Number(v) !== now.assignee_id) {
         await db.prepare('UPDATE tasks SET assignee_id = ?, assigned_by = ? WHERE id = ?').run(Number(v), rule.created_by, taskId);
+        await ruleChanged(now, by, 'changed', { field: 'assignee', from: await userName(now.assignee_id), to: await userName(Number(v)) });
         await notify(Number(v), rule.created_by, 'assigned', { projectId: task.project_id, taskId });
       }
     } else if (rule.action === 'priority') {
-      if (PRIORITIES.includes(v)) await db.prepare('UPDATE tasks SET priority = ? WHERE id = ?').run(v, taskId);
+      if (PRIORITIES.includes(v) && v !== now.priority) {
+        await db.prepare('UPDATE tasks SET priority = ? WHERE id = ?').run(v, taskId);
+        await ruleChanged(now, by, 'changed', { field: 'priority', from: now.priority, to: v });
+      }
     } else if (rule.action === 'due') {
       const d = new Date();
       d.setDate(d.getDate() + Math.max(0, Math.min(365, Number(v) || 0)));
       const due = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      await db.prepare('UPDATE tasks SET due_date = ?, start_date = CASE WHEN start_date > ? THEN NULL ELSE start_date END WHERE id = ?').run(due, due, taskId);
+      if (due !== now.due_date) {
+        await db.prepare('UPDATE tasks SET due_date = ?, start_date = CASE WHEN start_date > ? THEN NULL ELSE start_date END WHERE id = ?').run(due, due, taskId);
+        await ruleChanged(now, by, 'changed', { field: 'due_date', from: now.due_date, to: due });
+      }
     }
   }
+  return changed;
 }
 
 function findRule(id, userId) {
@@ -1543,19 +2461,46 @@ app.get('/api/templates', requireUser, (req, res) => {
 });
 
 // Build a project from a list of [section name, [task titles]]
-function createProjectWith(userId, name, color, sections) {
+// afterCreate(projectId, taskIds) runs in the same transaction; taskIds maps a source
+// task's id (when the task objects have one) to the new task's id.
+function createProjectWith(userId, name, color, sections, afterCreate = null) {
   return transaction(async () => {
     const projectId = Number((await db.prepare('INSERT INTO projects (user_id, name, color) VALUES (?, ?, ?)').run(userId, name, color)).lastInsertRowid);
     await db.prepare("INSERT INTO project_members (project_id, user_id, role) VALUES (?, ?, 'owner')").run(projectId, userId);
     const addTask = db.prepare('INSERT INTO tasks (project_id, section_id, position, title, notes, priority, due_date, start_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const taskIds = new Map();
     for (const [i, [sectionName, tasks]] of sections.entries()) {
       const { lastInsertRowid: sectionId } = await db.prepare('INSERT INTO sections (project_id, name, position) VALUES (?, ?, ?)').run(projectId, sectionName, i);
       for (const [j, t] of tasks.entries()) {
-        await addTask.run(projectId, sectionId, j, t.title, t.notes || '', t.priority || null, t.due_date || null, t.start_date || null);
+        const { lastInsertRowid } = await addTask.run(projectId, sectionId, j, t.title, t.notes || '', t.priority || null, t.due_date || null, t.start_date || null);
+        if (t.id) taskIds.set(t.id, Number(lastInsertRowid));
       }
     }
+    if (afterCreate) await afterCreate(projectId, taskIds);
     return projectId;
   });
+}
+
+// Copy a project's custom fields, and the copied tasks' values, into a new project.
+// Person values are kept only for the new owner (the only member of the copy).
+async function copyFields(fromProjectId, toProjectId, taskIds, ownerId) {
+  const fields = await projectFields(fromProjectId);
+  if (!fields.length) return;
+  const fieldIds = new Map();
+  for (const f of fields) {
+    const row = await db.prepare('INSERT INTO custom_fields (project_id, name, type, options, position) VALUES (?, ?, ?, ?::jsonb, ?) RETURNING id')
+      .get(toProjectId, f.name, f.type, JSON.stringify(f.options || []), f.position);
+    fieldIds.set(f.id, row.id);
+  }
+  if (!taskIds.size) return;
+  await db.prepare(`
+    INSERT INTO task_field_values (task_id, field_id, value)
+    SELECT t.new_id, f.new_id, v.value FROM task_field_values v
+    JOIN unnest(?::int[], ?::int[]) AS t(old_id, new_id) ON t.old_id = v.task_id
+    JOIN unnest(?::int[], ?::int[]) AS f(old_id, new_id) ON f.old_id = v.field_id
+    JOIN custom_fields cf ON cf.id = v.field_id
+    WHERE cf.type <> 'person' OR v.value = to_jsonb(?::int)
+  `).run([...taskIds.keys()], [...taskIds.values()], [...fieldIds.keys()], [...fieldIds.values()], ownerId);
 }
 
 app.post('/api/projects/from-template', requireUser, async (req, res) => {
@@ -1576,7 +2521,8 @@ app.post('/api/projects/:id/duplicate', requireUser, async (req, res) => {
   const openTasks = db.prepare('SELECT * FROM tasks WHERE section_id = ? AND completed = 0 ORDER BY position, id');
   const sections = [];
   for (const s of await ensureSections(project.id)) sections.push([s.name, await openTasks.all(s.id)]);
-  const id = await createProjectWith(req.user.id, name, project.color, sections);
+  const id = await createProjectWith(req.user.id, name, project.color, sections,
+    (newId, taskIds) => copyFields(project.id, newId, taskIds, req.user.id));
   res.status(201).json(await findProject(id, req.user.id));
 });
 
@@ -1614,6 +2560,15 @@ app.get('/api/forms/:token', async (req, res) => {
 
 // At most 10 submissions an hour from one address, and a hidden "website" field bots fill in
 const formHits = new Map();
+// Drop addresses whose last submission is over an hour old, so the Map does not grow forever
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, times] of formHits) {
+    const fresh = times.filter((t) => now - t < 3600000);
+    if (fresh.length) formHits.set(ip, fresh);
+    else formHits.delete(ip);
+  }
+}, 10 * 60 * 1000).unref();
 app.post('/api/forms/:token', async (req, res) => {
   const form = await openForm(req.params.token);
   if (!form) return res.status(404).json({ error: 'This form is closed or the link is wrong' });
@@ -1633,10 +2588,16 @@ app.post('/api/forms/:token', async (req, res) => {
   const notes = `${String(req.body.details || '').slice(0, 4000)}\n\nSent by ${name}${email ? ` (${email})` : ''} through the form.`.trim();
   const { lastInsertRowid } = await db.prepare('INSERT INTO tasks (project_id, title, notes, section_id, position) VALUES (?, ?, ?, ?, ?)')
     .run(form.project_id, title, notes, sectionId, await nextTaskPosition(sectionId));
+  await logEvent({ id: Number(lastInsertRowid), project_id: form.project_id }, { source: 'form' }, 'created');
   await applyRules(Number(lastInsertRowid), [{ type: 'added', sectionId }]);
   await notify(form.owner_id, null, 'form', { projectId: form.project_id, taskId: Number(lastInsertRowid), body: `From ${name}` });
+  liveProject(null, form.project_id, 'tasks', { taskId: Number(lastInsertRowid) });
   res.status(201).json({ ok: true });
 });
+
+// Email notification settings, /unsubscribe, and the dev-only outbox and digest routes
+installEmailRoutes(app, requireUser);
+startDigestScheduler();
 
 // ---------- Not found ----------
 

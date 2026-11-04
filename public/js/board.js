@@ -197,8 +197,10 @@ function buildCard(task) {
   const card = document.createElement('li');
   card.className = 'card'
     + (task.completed ? ' done' : '')
-    + (task.id === state.openTaskId ? ' selected' : '');
+    + (task.id === state.openTaskId ? ' selected' : '')
+    + (task.id === kbTaskId ? ' kb-selected' : '');
   card.dataset.taskId = task.id;
+  card.tabIndex = task.id === kbTaskId ? 0 : -1; // keyboard selection (keys.js)
 
   const top = document.createElement('div');
   top.className = 'card-top';
@@ -243,7 +245,9 @@ function buildCard(task) {
 // with data-drop-section, holding a .drop-list of items with data-task-id.
 
 function onCardPointerDown(e, task, card) {
-  if (e.button !== 0 || e.target.closest('.check') || drag) return;
+  if (e.button !== 0 || e.target.closest('.check, .bulk-pick, .cf-edit') || drag) return;
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return; // multi-select click (bulk.js), not a drag
+  if (isSorted()) return; // a sorted list has no manual order to drag into (filters.js)
   drag = {
     task,
     card,
@@ -372,7 +376,12 @@ function stopListening() {
 // Put `task` just before task `beforeId` in the section (or at the end).
 // Works on all tasks, not only the visible ones, so hidden (filtered out)
 // cards keep their places.
-async function moveTask(task, sectionId, beforeId) {
+async function moveTask(task, sectionId, beforeId, { undo = true } = {}) {
+  // Remember the old place (section + the task right after it) for Undo
+  const oldSection = task.section_id;
+  const oldColumn = tasksInSection(oldSection);
+  const oldNext = oldColumn[oldColumn.findIndex((t) => t.id === task.id) + 1]?.id ?? null;
+  if (sectionId === oldSection && (beforeId ?? null) === oldNext) return render(); // dropped where it was
   // Show the new order right away, then save it
   const column = tasksInSection(sectionId).filter((t) => t.id !== task.id);
   let index = beforeId ? column.findIndex((t) => t.id === beforeId) : column.length;
@@ -391,6 +400,16 @@ async function moveTask(task, sectionId, beforeId) {
       if (s) Object.assign(t, s); // rules may have changed more than the place
     }
     render();
+    if (state.openTaskId === task.id) fillSectionSelect(task); // keep the panel's Section field in step
+    if (undo) {
+      const name = state.sections.find((s) => s.id === sectionId)?.name;
+      undoToast(sectionId !== oldSection && name ? `Moved to ${name}` : 'Task moved', {
+        onUndo: () => {
+          const current = state.tasks.find((t) => t.id === task.id);
+          if (current && state.sections.some((s) => s.id === oldSection)) moveTask(current, oldSection, oldNext, { undo: false });
+        },
+      });
+    }
   } catch {
     loadProjectData(); // save failed: reload the real order from the server
   }

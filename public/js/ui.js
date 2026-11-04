@@ -1,7 +1,7 @@
 // Small UI helpers used instead of the browser's alert() and confirm():
 // toast() shows a short message at the bottom, confirmDialog() asks a yes/no question.
 
-function toast(message, type = 'info') {
+function toastStack() {
   let stack = document.querySelector('.toast-stack');
   if (!stack) {
     stack = document.createElement('div');
@@ -10,6 +10,11 @@ function toast(message, type = 'info') {
     stack.setAttribute('aria-live', 'polite');
     document.body.append(stack);
   }
+  return stack;
+}
+
+function toast(message, type = 'info') {
+  const stack = toastStack();
   const el = document.createElement('div');
   el.className = `toast ${type}`;
   const dot = document.createElement('span');
@@ -24,6 +29,91 @@ function toast(message, type = 'info') {
     el.addEventListener('animationend', () => el.remove(), { once: true });
   }, 3200);
 }
+
+// ---------- Undo toast ----------
+// undoToast(message, { onUndo, onCommit }) shows a toast with an Undo button for
+// about 6 seconds. Only one undo toast is live at a time: a new one commits the old.
+// onUndo runs when Undo is clicked (or Ctrl+Z / Cmd+Z), onCommit when the toast
+// expires, is closed or is replaced. Exactly one of the two runs.
+
+const UNDO_MS = 6000;
+let activeUndo = null;
+
+function undoToast(message, { onUndo, onCommit } = {}) {
+  if (activeUndo) activeUndo.finish('commit');
+  const stack = toastStack();
+  const el = document.createElement('div');
+  el.className = 'toast toast-undo';
+  const dot = document.createElement('span');
+  dot.className = 'toast-dot';
+  const text = document.createElement('span');
+  text.className = 'toast-text';
+  text.textContent = message;
+  const undoBtn = document.createElement('button');
+  undoBtn.type = 'button';
+  undoBtn.className = 'toast-action';
+  undoBtn.textContent = 'Undo';
+  undoBtn.title = 'Undo (Ctrl+Z)';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss');
+  closeBtn.textContent = '×';
+  const bar = document.createElement('span');
+  bar.className = 'toast-timer';
+  bar.style.animationDuration = `${UNDO_MS}ms`;
+  el.append(dot, text, undoBtn, closeBtn, bar);
+  stack.append(el);
+
+  let timer = null;
+  let left = UNDO_MS;
+  let started = 0;
+  const start = () => { started = Date.now(); timer = setTimeout(() => entry.finish('commit'), left); el.classList.remove('paused'); };
+  const pause = () => { if (!timer) return; clearTimeout(timer); timer = null; left -= Date.now() - started; el.classList.add('paused'); };
+
+  const entry = {
+    done: false,
+    finish(how) {
+      if (entry.done) return;
+      entry.done = true;
+      clearTimeout(timer);
+      if (activeUndo === entry) activeUndo = null;
+      const hadFocus = el.contains(document.activeElement);
+      el.classList.add('leaving');
+      el.addEventListener('animationend', () => el.remove(), { once: true });
+      setTimeout(() => el.remove(), 400); // in case animations are off
+      if (hadFocus) {
+        // Focus goes back to the keyboard-selected task, if there is one
+        const row = document.querySelector('.kb-selected[data-task-id]');
+        if (row) row.focus({ preventScroll: true }); else document.activeElement.blur();
+      }
+      try {
+        if (how === 'undo') onUndo?.();
+        else onCommit?.();
+      } catch (err) { console.error(err); }
+    },
+  };
+
+  undoBtn.addEventListener('click', () => entry.finish('undo'));
+  closeBtn.addEventListener('click', () => entry.finish('commit'));
+  // Hovering or focusing the toast pauses the countdown, so it can be read and reached
+  el.addEventListener('mouseenter', pause);
+  el.addEventListener('mouseleave', () => { if (!el.contains(document.activeElement)) start(); });
+  el.addEventListener('focusin', pause);
+  el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget) && !el.matches(':hover')) start(); });
+  start();
+  activeUndo = entry;
+  return entry;
+}
+
+// Ctrl+Z (Cmd+Z on Mac) runs the latest Undo, but never while typing in a field
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+  if (!activeUndo || e.defaultPrevented) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+  e.preventDefault();
+  activeUndo.finish('undo');
+});
 
 // A glass dialog with a title and close button. Escape (only when it is on top),
 // a click outside, or close() shut it, and focus goes back where it was.

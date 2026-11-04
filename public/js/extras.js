@@ -158,14 +158,24 @@ const SHORTCUTS = [
   ['G then G', 'Go to Goals'], ['G then R', 'Go to Reporting'], ['Esc', 'Close the task panel or a dialog'], ['?', 'Show this list'],
 ];
 
+// Task shortcuts (keys.js and the undo toast in ui.js). A Mac uses Cmd instead of Ctrl.
+const MOD_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
+SHORTCUTS.push(
+  ['J or ↓', 'Select the next task (list and board)'], ['K or ↑', 'Select the previous task'],
+  ['Enter', 'Open the selected task'], ['Space or ' + MOD_KEY + ' Enter', 'Complete or reopen the selected task'],
+  [MOD_KEY + ' ↑ or ' + MOD_KEY + ' ↓', 'Move the selected task up or down'],
+  [MOD_KEY + ' Z', 'Undo the last change (complete, move, date, assignee, priority, delete)'],
+);
+
 function openShortcuts() {
   const { body } = openModal({ title: 'Keyboard shortcuts', className: 'create-modal' });
   const list = make('dl', 'shortcut-list');
   for (const [keys, what] of SHORTCUTS) {
     const dt = make('dt');
-    for (const k of keys.split(' then ')) {
-      if (dt.childNodes.length) dt.append(' then ');
-      dt.append(make('kbd', '', k));
+    // "G then H" and "J or ↓" become separate keys with the word between them
+    for (const part of keys.split(/( then | or )/)) {
+      if (part === ' then ' || part === ' or ') dt.append(part);
+      else dt.append(make('kbd', '', part));
     }
     list.append(dt, make('dd', '', what));
   }
