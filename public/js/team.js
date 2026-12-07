@@ -100,6 +100,7 @@ function openShareDialog() {
   const closeBtn = make('button', 'icon-btn', '×');
   closeBtn.type = 'button';
   closeBtn.title = 'Close';
+  closeBtn.setAttribute('aria-label', 'Close');
   head.append(title, closeBtn);
 
   const form = make('form', 'invite-form');
@@ -130,9 +131,10 @@ function openShareDialog() {
   }
   // Escape closes this dialog, unless a confirm dialog is open on top of it
   function onKey(e) {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' && e.key !== 'Tab') return;
     const open = document.querySelectorAll('.modal-backdrop');
     if (open[open.length - 1] !== backdrop) return;
+    if (e.key === 'Tab') return keepTabInside(e, modal);
     e.preventDefault();
     e.stopPropagation();
     close();
@@ -358,9 +360,11 @@ function buildComment(comment) {
   for (const part of comment.body.split(/(@[\p{L}\p{N}_]+(?: [\p{Lu}][\p{L}]+)?)/u)) {
     text.append(part.startsWith('@') ? make('span', 'mention', part) : part);
   }
-  const like = make('button', 'comment-like', '♥ ');
+  const like = make('button', 'comment-like');
+  like.innerHTML = '<svg class="heart" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.5S2.5 10.4 2.5 6.3A2.8 2.8 0 0 1 8 5a2.8 2.8 0 0 1 5.5 1.3c0 4.1-5.5 7.2-5.5 7.2z"/></svg>';
   like.type = 'button';
   like.title = 'Like';
+  like.setAttribute('aria-label', 'Like this comment');
   const likeCount = make('span', '', comment.like_count || '');
   like.append(likeCount);
   like.dataset.commentId = comment.id;
@@ -487,14 +491,17 @@ commentForm.elements.body.addEventListener('keydown', (e) => {
   }
 });
 
-// Unread badge in the sidebar: checked on start, on every live "inbox" event (live.js),
+// Unread badges (sidebar Inbox and the top bar bell): checked on start, on every live "inbox" event (live.js),
 // when you come back to the tab, and every 5 minutes as a fallback if the live stream is down
 async function refreshUnread() {
   try {
     const { count } = await api('/api/inbox/unread');
-    const badge = $('inbox-count');
-    badge.hidden = !count;
-    badge.textContent = count > 99 ? '99+' : String(count);
+    const text = count > 99 ? '99+' : String(count);
+    for (const id of ['inbox-count', 'topbar-inbox-count']) {
+      $(id).hidden = !count;
+      $(id).textContent = text;
+    }
+    $('topbar-inbox').setAttribute('aria-label', count ? `Inbox, ${text} unread` : 'Inbox');
   } catch {
     // offline for a moment; try again next time
   }

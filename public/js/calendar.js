@@ -177,6 +177,8 @@ function buildCalAddForm(dueDate, keepKey, placeholder, onClose) {
   const form = make('form', 'cal-add');
   const input = make('input');
   input.placeholder = placeholder;
+  const spoken = dueDate ? new Date(`${dueDate}T00:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) : '';
+  input.setAttribute('aria-label', spoken ? `Add a task due ${spoken}` : 'Add a task');
   input.maxLength = 200;
   input.dataset.keep = keepKey;
   form.append(input);

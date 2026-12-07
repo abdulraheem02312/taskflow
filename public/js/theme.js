@@ -10,7 +10,7 @@ const PALETTES = {
   sand: { mode: 'light', color: '#f6f1e7', label: 'Sand' },
   rose: { mode: 'light', color: '#fbf1f3', label: 'Rose' },
 };
-const THEME_COLORS = { dark: '#050505', light: '#f4f4f1' };
+const THEME_COLORS = { dark: '#111111', light: '#ffffff' };
 const systemLight = matchMedia('(prefers-color-scheme: light)');
 
 function themePreference() {

@@ -39,6 +39,16 @@ const CLIENT_ID = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.r
 let apiWrites = 0;
 let apiWritesInFlight = 0;
 
+// api() already tells the person about a failed request (an error toast, or the login
+// page). Callers that don't catch would also print "Uncaught (in promise)" in the
+// console for that same, handled error; keep the console for real bugs only.
+function shownError(message) {
+  const err = new Error(message);
+  err.shown = true;
+  return err;
+}
+window.addEventListener('unhandledrejection', (e) => { if (e.reason?.shown) e.preventDefault(); });
+
 async function api(path, options = {}) {
   const method = options.method || 'GET';
   const write = method !== 'GET';
@@ -53,9 +63,11 @@ async function api(path, options = {}) {
   } finally {
     if (write) { apiWrites++; apiWritesInFlight--; }
   }
-  if (res.status === 401) {
+  // 401 usually means the session ended. But "Your current password is not right" is a 401
+  // too, so check the session before leaving the page: if it is fine, show the error instead.
+  if (res.status === 401 && !(await fetch('/api/me').then((r) => r.ok).catch(() => false))) {
     window.location.href = '/login';
-    throw new Error('Not logged in');
+    throw shownError('Not logged in');
   }
   // Only parse JSON when the server says it sent JSON (an HTML error page is not)
   const isJson = (res.headers.get('content-type') || '').includes('application/json');
@@ -67,7 +79,7 @@ async function api(path, options = {}) {
     const message = data?.error
       || (res.status >= 500 ? 'The server had a problem. Please try again in a moment.' : 'Something went wrong. Please try again.');
     toast(message, 'error');
-    throw new Error(message);
+    throw shownError(message);
   }
   return data;
 }
@@ -91,6 +103,7 @@ function renderProjects() {
     const a = make('a', 'project-item'
       + (state.page === 'project' && project.id === state.projectId ? ' active' : ''));
     a.href = `/app/projects/${project.id}`;
+    if (a.classList.contains('active')) a.setAttribute('aria-current', 'page');
     const dot = make('span', 'project-dot');
     dot.style.background = project.color;
     a.append(dot, make('span', 'project-name', project.name), make('span', 'project-count', project.open_tasks || ''));
@@ -104,8 +117,11 @@ function renderProjects() {
   $('project-list').replaceChildren(...active.map(link));
 
   for (const link of document.querySelectorAll('.side-link')) {
-    link.classList.toggle('active', link.dataset.page === state.page || (state.page === 'portfolio' && link.dataset.page === 'portfolios'));
+    const on = link.dataset.page === state.page || (state.page === 'portfolio' && link.dataset.page === 'portfolios');
+    link.classList.toggle('active', on);
+    if (on) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   }
+  $('topbar-inbox').classList.toggle('active', state.page === 'inbox');
   // My Tasks count: open tasks assigned to you, or unassigned in your personal projects
   const open = state.projects.reduce((sum, p) => sum + (p.my_open || 0), 0);
   $('my-tasks-count').textContent = open || '';
@@ -587,6 +603,7 @@ function fillDetail(task) {
   }
 
   $('detail-title').value = task.title;
+  growDetailTitle();
   $('detail-due').value = task.due_date || '';
   // A start date needs a due date first
   $('detail-repeat').value = task.repeat || '';
@@ -596,7 +613,8 @@ function fillDetail(task) {
   fillSectionSelect(task);
   $('detail-notes').value = task.notes;
   const btn = $('detail-complete');
-  btn.textContent = task.completed ? '✓ Completed' : 'Mark complete';
+  btn.innerHTML = '<svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
+  btn.append(make('span', 'btn-label', task.completed ? 'Completed' : 'Mark complete'));
   btn.classList.toggle('is-done', !!task.completed);
   btn.disabled = !!task.completed; // a done task is reopened with "Undone"
   $('detail-undone').disabled = !task.completed; // always visible, only usable on a done task
@@ -617,11 +635,25 @@ $('detail-title').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
 });
 
+// The task name box grows to show the whole name (long names were cut off after one line).
+// Runs when the name changes and when the panel's size changes (opening it, a phone turning).
+function growDetailTitle() {
+  const box = $('detail-title');
+  box.style.height = 'auto';
+  if (box.scrollHeight) box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`; // + borders
+}
+$('detail-title').addEventListener('input', growDetailTitle);
+let detailWidth = 0;
+new ResizeObserver(([entry]) => {
+  const width = Math.round(entry.contentRect.width);
+  if (width && width !== detailWidth) { detailWidth = width; growDetailTitle(); }
+}).observe($('detail'));
+
 $('detail-title').addEventListener('blur', (e) => {
   const task = openTask();
   const title = e.target.value.trim();
   if (!task || title === task.title) return;
-  if (!title) { e.target.value = task.title; return; }
+  if (!title) { e.target.value = task.title; growDetailTitle(); return; }
   updateTask(task, { title });
 });
 
@@ -675,9 +707,10 @@ document.addEventListener('keydown', (e) => {
 // ---------- User + layout ----------
 // (The top bar, its menus and the sidebar toggle are in topbar.js)
 
-// On mobile, tapping outside the sidebar closes it
+// On phones and tablets, tapping outside the slid-in sidebar closes it
+// (a menu opened from the sidebar, like the account menu, counts as inside)
 document.addEventListener('click', (e) => {
-  if (document.body.classList.contains('sidebar-open') && !$('sidebar').contains(e.target)) {
+  if (document.body.classList.contains('sidebar-open') && !$('sidebar').contains(e.target) && !e.target.closest('.menu')) {
     document.body.classList.remove('sidebar-open');
   }
 });
@@ -687,6 +720,11 @@ async function init() {
   $('user-avatar').textContent = initialsOf(state.user.name);
   $('user-avatar').style.background = AVATAR_COLORS[state.user.id % AVATAR_COLORS.length];
   $('user-btn').title = `${state.user.name} (account)`;
+  $('sidebar-avatar').textContent = $('user-avatar').textContent;
+  $('sidebar-avatar').style.background = $('user-avatar').style.background;
+  $('sidebar-user-name').textContent = state.user.name;
+  $('sidebar-user-email').textContent = state.user.email;
+  $('sidebar-profile').setAttribute('aria-label', `${state.user.name} (account)`);
 
   let savedView = null;
   try { savedView = localStorage.getItem('view'); } catch {}

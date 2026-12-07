@@ -6,15 +6,29 @@
   <title>Sign up | Taskflow</title>
   <link rel="icon" href="/img/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-  <meta name="theme-color" content="#050505">
+  <meta name="theme-color" content="#111111">
   <!-- Apply the saved theme before the first paint, so the page never flashes the wrong colors -->
   <script>(function(){var M={midnight:"dark",forest:"dark",sand:"light",rose:"light"};var p="system";try{p=localStorage.getItem("theme")||"system"}catch(e){}var t=p==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(M[p]||(p==="light"?"light":"dark"));var h=document.documentElement;h.dataset.theme=t;if(M[p])h.dataset.palette=p;else delete h.dataset.palette;})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/system.css">
 </head>
 <body class="auth-page">
+  <div class="auth-shell">
+  <aside class="auth-aside" aria-hidden="true">
+    <a class="auth-aside-logo" href="/" tabindex="-1"><img src="/img/logo.png" alt="" width="26" height="26"> Taskflow</a>
+    <div class="auth-aside-body">
+      <p class="auth-aside-tagline">Work, organized.<br><span>In your own color.</span></p>
+      <ul class="auth-aside-points">
+        <li>List, board, calendar and timeline views</li>
+        <li>Goals, portfolios and reporting in one place</li>
+        <li>Rules and forms that handle the routine work</li>
+      </ul>
+    </div>
+    <p class="auth-aside-foot">Free to use. Sign up with email or Google.</p>
+  </aside>
   <main class="auth-card">
     <a class="logo" href="/"><img class="logo-mark" src="/img/logo.png" alt="" width="26" height="26"> Taskflow</a>
     <h1>Create your account</h1>
@@ -32,6 +46,7 @@
     <p class="auth-switch">Already have an account? <a href="/login">Log in</a></p>
     <a class="auth-back" href="/">Back to home</a>
   </main>
+  </div>
   <script src="/js/theme.js"></script>
   <script src="/js/auth.js"></script>
 </body>

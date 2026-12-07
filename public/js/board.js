@@ -79,6 +79,7 @@ function buildColumn(section) {
   form.className = 'column-add';
   const input = document.createElement('input');
   input.placeholder = '+ Add task';
+  input.setAttribute('aria-label', `Add a task to ${section.name}`);
   input.maxLength = 200;
   form.append(input);
   form.addEventListener('submit', (e) => {
@@ -93,11 +94,11 @@ function buildColumn(section) {
 // Status color for a column: common names get a meaning, others a color from the palette
 function columnColor(section) {
   const name = section.name.trim().toLowerCase();
-  if (/^(to ?do|backlog|ideas?|later)$/.test(name)) return '#9ca3af';
-  if (/^(doing|in progress|working|active)$/.test(name)) return '#fbbf24';
-  if (/^(review|testing|qa|in review)$/.test(name)) return '#a78bfa';
-  if (/^(done|complete|completed|finished)$/.test(name)) return '#4ade80';
-  if (/^(blocked|stuck|on hold)$/.test(name)) return '#ff6b6b';
+  if (/^(to ?do|backlog|ideas?|later)$/.test(name)) return 'var(--status-todo)';
+  if (/^(doing|in progress|working|active)$/.test(name)) return 'var(--status-doing)';
+  if (/^(review|testing|qa|in review)$/.test(name)) return 'var(--status-review)';
+  if (/^(done|complete|completed|finished)$/.test(name)) return 'var(--status-done)';
+  if (/^(blocked|stuck|on hold)$/.test(name)) return 'var(--status-blocked)';
   return ACCENTS[state.sections.indexOf(section) % ACCENTS.length];
 }
 
@@ -341,6 +342,8 @@ function onPointerUp(e) {
     return;
   }
 
+  // A quick drag can end before a pointermove reaches the drop spot: place it where the pointer let go
+  moveDrag(e.clientX, e.clientY);
   const { task, placeholder } = drag;
   const sectionId = Number(placeholder.closest('[data-drop-section]').dataset.dropSection);
 

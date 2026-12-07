@@ -123,7 +123,7 @@ async function refreshTaskBlocked(taskId) {
 
 function renderProjectExtras(project) {
   const fav = $('project-fav');
-  fav.textContent = project.favorite ? '★' : '☆';
+  fav.innerHTML = STAR_ICON;
   fav.classList.toggle('on', !!project.favorite);
   fav.setAttribute('aria-pressed', String(!!project.favorite));
   fav.title = project.favorite ? 'Remove from favorites' : 'Add to favorites';

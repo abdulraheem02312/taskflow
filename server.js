@@ -12,6 +12,7 @@ import { onNotification, installEmailRoutes, startDigestScheduler } from './emai
 import { storageReady, ensureBucket, putObject, getObject, listObjects, removeObjects } from './storage.js';
 
 const app = express();
+app.disable('x-powered-by'); // don't advertise the server framework
 const PORT = process.env.PORT || 3000;
 
 // Set in the .env file. Empty means the "Continue with Google" button stays hidden.
@@ -321,7 +322,7 @@ app.post('/api/me/password', requireUser, async (req, res) => {
 });
 
 // Home page: widget layout and private notepad, saved with the account (so every device gets them)
-const HOME_WIDGETS = ['overview', 'my-tasks', 'assigned', 'people', 'projects', 'notepad'];
+const HOME_WIDGETS = ['overview', 'my-tasks', 'deadlines', 'projects', 'weekly', 'recent', 'assigned', 'people', 'notepad'];
 
 app.get('/api/me/home', requireUser, async (req, res) => {
   const row = await db.prepare('SELECT home_layout, notepad FROM users WHERE id = ?').get(req.user.id);
@@ -896,11 +897,19 @@ app.patch('/api/tasks/:id', requireUser, async (req, res) => {
   await transaction(async () => {
     // Remember when a task gets completed; clear it if it's reopened
     const completedAt = !completed ? null : (task.completed ? task.completed_at : new Date().toISOString());
-    await db.prepare(`
-      UPDATE tasks SET title = ?, notes = ?, start_date = ?, due_date = ?, completed = ?, completed_at = ?, priority = ?,
-        assignee_id = ?, assigned_by = ?, repeat = ?
-      WHERE id = ?
-    `).run(title, notes, start, due, completed, completedAt, priority, assigneeId, assignedBy, repeat, task.id);
+    // Only write the columns this request changes. Writing every column would undo a
+    // change another request saved in the meantime (two quick edits: the last one wins).
+    const sets = [];
+    const values = [];
+    const put = (column, value) => { sets.push(`${column} = ?`); values.push(value); };
+    if (b.title !== undefined) put('title', title);
+    if (b.notes !== undefined) put('notes', notes);
+    if (b.due_date !== undefined || b.start_date !== undefined) { put('start_date', start); put('due_date', due); }
+    if (b.completed !== undefined) { put('completed', completed); put('completed_at', completedAt); }
+    if (b.priority !== undefined) put('priority', priority);
+    if (b.assignee_id !== undefined) { put('assignee_id', assigneeId); put('assigned_by', assignedBy); }
+    if (b.repeat !== undefined) put('repeat', repeat);
+    if (sets.length) await db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values, task.id);
 
     // tag_ids replaces the task's whole tag list. Allowed: your own tags, and tags
     // already used in this project (so teammates share labels). Others are ignored.
@@ -1562,6 +1571,24 @@ app.get('/api/my-tasks', requireUser, async (req, res) => {
   const tasks = (await db.prepare(`${TASK_WITH_PROJECT} ORDER BY t.completed, t.due_date IS NULL, t.due_date, t.id`)
     .all(req.user.id)).map(parseTask);
   res.json(tasks);
+});
+
+// Home "Recent activity": the latest task history across every project you are in
+// (read only; the same task_events rows the task panel's History shows)
+app.get('/api/activity', requireUser, async (req, res) => {
+  const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 12));
+  res.json(await db.prepare(`
+    SELECT e.id, e.task_id, e.project_id, e.type, e.field, e.old_value, e.new_value, e.created_at, e.source, e.actor_id,
+      u.name AS actor_name, r.trigger AS rule_trigger, t.title AS task_title, t.completed AS task_completed,
+      p.name AS project_name, p.color AS project_color
+    FROM task_events e
+    JOIN project_members m ON m.project_id = e.project_id AND m.user_id = ?
+    JOIN tasks t ON t.id = e.task_id
+    JOIN projects p ON p.id = e.project_id AND p.archived = 0
+    LEFT JOIN users u ON u.id = e.actor_id
+    LEFT JOIN rules r ON r.id = e.rule_id
+    ORDER BY e.id DESC LIMIT ?
+  `).all(req.user.id, limit));
 });
 
 // My Tasks board: put a task in my To do or Doing column (Done = completing it)
@@ -2604,7 +2631,24 @@ startDigestScheduler();
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((req, res) => res.status(404).sendFile('404.html', { root: 'public' }));
 
-const server = app.listen(PORT, () => console.log(`Asana clone running at http://localhost:${PORT}`));
+// ---------- Errors ----------
+// Without this, Express answers errors with its own page, which shows the stack trace
+// and server file paths unless NODE_ENV is "production". The details go to the server
+// log only; the visitor gets a short message.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  let status = Number(err.status || err.statusCode) || 500;
+  if (status < 400 || status > 599) status = 500;
+  let message = 'Something went wrong. Please try again.';
+  if (err.type === 'entity.parse.failed') message = 'Invalid JSON';
+  else if (err.type === 'entity.too.large') message = 'Request is too large';
+  else if (status < 500) message = 'Bad request';
+  if (status >= 500) console.error(`${req.method} ${req.originalUrl}:`, err);
+  if (req.path.startsWith('/api/')) return res.status(status).json({ error: message });
+  res.status(status).type('text').send(message);
+});
+
+const server = app.listen(PORT, () => console.log(`Taskflow running at http://localhost:${PORT}`));
 // Node cuts off any request after 5 minutes by default, which would stop big uploads halfway.
 // Headers still have to arrive within 60 seconds (headersTimeout), so slow-header attacks stay blocked.
 server.requestTimeout = 0;

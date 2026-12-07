@@ -63,9 +63,10 @@ function button(text, cls = 'btn btn-ghost', type = 'button') {
 function colorPicker(initial) {
   const box = make('div', 'swatches');
   box.value = initial;
+  const name = `color-${Math.random()}`; // one name for all swatches, so they form one radio group
   for (const c of ACCENTS) {
     const label = make('label', 'swatch');
-    const radio = input('radio', c, { name: `color-${Math.random()}`, checked: c === initial });
+    const radio = input('radio', c, { name, checked: c === initial });
     radio.setAttribute('aria-label', c);
     radio.addEventListener('change', () => { box.value = c; });
     const dot = make('span');
@@ -214,19 +215,26 @@ async function openRulesDialog(project) {
   async function draw() {
     const rules = await api(`/api/projects/${project.id}/rules`);
     list.replaceChildren();
-    if (!rules.length) list.append(make('li', 'home-empty', 'No rules yet. Add one below.'));
+    if (!rules.length) list.append(make('li', 'rule-empty', 'No rules yet. Build your first one below.'));
     for (const r of rules) {
       const li = make('li', 'rule-row' + (r.enabled ? '' : ' off'));
       const [when, then] = describe(r);
       const text = make('div', 'rule-text');
-      text.append(make('span', 'rule-when', `When: ${when}`), make('span', 'rule-then', `Then: ${then}`));
+      const step = (cls, label, value) => {
+        const line = make('span', cls);
+        line.append(make('span', 'rule-tag', label), make('span', 'rule-desc', value));
+        return line;
+      };
+      text.append(step('rule-when', 'When', when), step('rule-then', 'Then', then));
       const toggle = make('label', 'switch');
       const box = input('checkbox', '', { checked: !!r.enabled });
       box.setAttribute('aria-label', 'Rule on');
       box.addEventListener('change', async () => { await api(`/api/rules/${r.id}`, { method: 'PATCH', body: { enabled: box.checked } }); draw(); });
       toggle.append(box, make('span', 'switch-track'));
-      const del = button('×', 'icon-btn');
+      const del = button('', 'icon-btn rule-delete');
+      del.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.1a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.1"/></svg>';
       del.title = 'Delete rule';
+      del.setAttribute('aria-label', 'Delete rule');
       del.addEventListener('click', async () => { await api(`/api/rules/${r.id}`, { method: 'DELETE' }); draw(); });
       li.append(toggle, text, del);
       list.append(li);
@@ -258,9 +266,9 @@ async function openRulesDialog(project) {
 
   const form = make('form', 'settings-form rule-form');
   const whenRow = make('div', 'rule-line');
-  whenRow.append(make('strong', '', 'When'), trigger, triggerSection);
+  whenRow.append(make('strong', 'rule-tag', 'When'), trigger, triggerSection);
   const thenRow = make('div', 'rule-line');
-  thenRow.append(make('strong', '', 'Then'), action, valueBox);
+  thenRow.append(make('strong', 'rule-tag', 'Then'), action, valueBox);
   form.append(make('div', 'share-label', 'Add a rule'), whenRow, thenRow, actionsRow(button('Add rule', 'btn btn-primary', 'submit')));
   body.append(form);
   form.addEventListener('submit', async (e) => {
@@ -416,6 +424,18 @@ function renderPortfolio() {
     return;
   }
 
+  const sum = (key) => f.projects.reduce((n, p) => n + (p[key] || 0), 0);
+  const total = sum('total_tasks');
+  const overdue = sum('overdue_tasks');
+  const strip = make('div', 'proj-stats');
+  strip.append(...statCards([
+    ['Projects', f.projects.length, ''],
+    ['Need attention', risky, risky ? 'warn' : ''],
+    ['Open tasks', sum('open_tasks'), ''],
+    ['Overdue tasks', overdue, overdue ? 'bad' : ''],
+    ['Done overall', `${total ? Math.round(((total - sum('open_tasks')) / total) * 100) : 0}%`, 'good'],
+  ]));
+
   const wrap = make('div', 'pf-wrap widget');
   const table = make('table', 'pf-table');
   const head = make('tr');
@@ -450,7 +470,7 @@ function renderPortfolio() {
   }
   table.append(thead, tbody);
   wrap.append(table);
-  body.replaceChildren(wrap);
+  body.replaceChildren(strip, wrap);
 }
 
 function openAddProjectToPortfolio() {
@@ -557,7 +577,16 @@ function renderGoals() {
     box.replaceChildren(empty);
     return;
   }
-  box.replaceChildren(...goalsCache.map((g) => {
+  const strip = make('div', 'proj-stats goal-stats');
+  const count = (status) => goalsCache.filter((g) => g.progress < 100 && g.status === status).length;
+  const behind = count('at_risk') + count('off_track');
+  strip.append(...statCards([
+    ['Goals', goalsCache.length, ''],
+    ['On track', count('on_track'), ''],
+    ['At risk or off track', behind, behind ? 'warn' : ''],
+    ['Reached', done, done ? 'good' : ''],
+  ]));
+  box.replaceChildren(strip, ...goalsCache.map((g) => {
     const card = make('button', 'goal-card widget');
     card.type = 'button';
     const top = make('div', 'goal-top');

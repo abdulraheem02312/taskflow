@@ -118,6 +118,11 @@ function liveBusy() {
   const el = document.activeElement;
   if (!el || !el.matches('input, textarea, select, [contenteditable="true"]')) return false;
   if ($('detail').contains(el)) return false; // the panel keeps typed text itself (liveFillDetail)
+  // An empty text field outside the redrawn rows and cards (the "+ Add task" box keeps focus
+  // after adding a task, the search box) has nothing to lose. Waiting for it to lose focus
+  // stopped live updates until the person clicked somewhere else.
+  const redrawn = el.closest('#task-list, #board-view, #calendar-view, #timeline-view, #dashboard-view, #files-view');
+  if (!redrawn && el.matches('input:not([type]), input[type="text"], input[type="search"], textarea') && !el.value) return false;
   return !!el.closest('#project-page, #home-page, #mytasks-page');
 }
 

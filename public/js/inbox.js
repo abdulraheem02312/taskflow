@@ -7,11 +7,30 @@ const INBOX_VERBS = {
   added: ' added you to ', assigned: ' assigned you ', comment: ' commented on ', completed: ' completed ',
   attached: ' attached a file to ', status: ' posted a status update on ', form: ' sent a form request: ', mention: ' mentioned you on ',
 };
-const INBOX_ICONS = { added: '＋', assigned: '◉', comment: '💬', completed: '✓', attached: '📎', status: '◐', form: '✉', mention: '@' };
+// One line-icon set (16px grid) for the kind badge on each notification and for the row actions
+const INBOX_PATHS = {
+  added: '<path d="M8 3.5v9M3.5 8h9"/>',
+  assigned: '<circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5a4.5 4.5 0 0 1 9 0"/>',
+  comment: '<path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h.5"/>',
+  completed: '<path d="M3.5 8.5l3 3 6-6.5"/>',
+  attached: '<path d="M10.5 5L6 9.5a1.4 1.4 0 0 0 2 2l4.7-4.7a2.8 2.8 0 0 0-4-4L4 7.5a4.2 4.2 0 0 0 6 6l3-3"/>',
+  status: '<circle cx="8" cy="8" r="5"/><path d="M8 3v10" /><path d="M8 3a5 5 0 0 1 0 10z" class="fill"/>',
+  form: '<rect x="2.5" y="4" width="11" height="8.5" rx="1.5"/><path d="M3 5l5 4 5-4"/>',
+  mention: '<circle cx="8" cy="8" r="2.5"/><path d="M10.5 8v1a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8"/>',
+  read: '<circle cx="8" cy="8" r="3" class="fill"/>',
+  unread: '<circle cx="8" cy="8" r="3"/>',
+  bookmark: '<path d="M8 2.8l1.6 3.3 3.6.5-2.6 2.5.6 3.6L8 11l-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z"/>',
+  bookmarked: '<path d="M8 2.8l1.6 3.3 3.6.5-2.6 2.5.6 3.6L8 11l-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z" class="fill"/>',
+  archive: '<rect x="2.5" y="3" width="11" height="3" rx="1"/><path d="M3.5 6v6.5a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6M6.5 9h3"/>',
+  unarchive: '<path d="M6 4L3 7l3 3"/><path d="M3 7h6.5a3.5 3.5 0 0 1 0 7H8"/>',
+};
+function inboxIcon(name) {
+  return `<svg viewBox="0 0 16 16" aria-hidden="true">${INBOX_PATHS[name] || INBOX_PATHS.added}</svg>`;
+}
 const INBOX_EMPTY = {
   activity: ['You are all caught up', 'When teammates add you to a project, assign you a task or comment on your work, it shows up here.'],
   mentions: ['No mentions yet', 'When someone writes @your name in a comment, you will find it here.'],
-  bookmarks: ['No bookmarks', 'Bookmark a notification with ☆ to keep it handy here.'],
+  bookmarks: ['No bookmarks', 'Bookmark a notification with its star button to keep it handy here.'],
   archive: ['Archive is empty', 'Archived notifications move here. Archive one with the box button, or everything with "Archive all".'],
 };
 
@@ -61,7 +80,9 @@ function renderInbox() {
   if (!shown.length) {
     const [title, text] = inbox.unreadOnly && inbox.items.length ? ['No unread notifications', 'Turn off "Unread only" to see everything.'] : INBOX_EMPTY[inbox.tab];
     const empty = make('div', 'page-empty');
-    empty.append(make('div', 'page-empty-icon', inbox.tab === 'archive' ? '▤' : '✓'), make('h2', '', title), make('p', '', text));
+    const icon = make('div', 'page-empty-icon');
+    icon.innerHTML = inboxIcon({ archive: 'archive', bookmarks: 'bookmark', mentions: 'mention' }[inbox.tab] || 'completed');
+    empty.append(icon, make('h2', '', title), make('p', '', text));
     list.replaceChildren(empty);
     return;
   }
@@ -87,7 +108,9 @@ function buildNotification(n) {
   li.setAttribute('role', 'link');
 
   const face = make('div', 'inbox-face');
-  face.append(avatar({ id: n.actor_id || 0, name: n.actor_name || '?' }, 'md'), make('span', `inbox-kind kind-${n.type}`, INBOX_ICONS[n.type] || '•'));
+  const kind = make('span', `inbox-kind kind-${n.type}`);
+  kind.innerHTML = inboxIcon(n.type);
+  face.append(avatar({ id: n.actor_id || 0, name: n.actor_name || '?' }, 'md'), kind);
 
   const text = make('div', 'inbox-text');
   const line = make('div', 'inbox-line');
@@ -112,7 +135,8 @@ function buildNotification(n) {
   // Hover actions: read / unread, bookmark, archive / back to inbox
   const actions = make('div', 'inbox-actions');
   const act = (label, icon, on, change) => {
-    const b = make('button', 'icon-btn inbox-act' + (on ? ' on' : ''), icon);
+    const b = make('button', 'icon-btn inbox-act' + (on ? ' on' : ''));
+    b.innerHTML = inboxIcon(icon);
     b.type = 'button';
     b.title = label;
     b.setAttribute('aria-label', label);
@@ -132,9 +156,9 @@ function buildNotification(n) {
     return b;
   };
   actions.append(
-    act(n.read_at ? 'Mark as unread' : 'Mark as read', n.read_at ? '○' : '●', !n.read_at, { read: !n.read_at }),
-    act(n.bookmarked ? 'Remove bookmark' : 'Bookmark', n.bookmarked ? '★' : '☆', !!n.bookmarked, { bookmarked: !n.bookmarked }),
-    act(n.archived_at ? 'Move back to inbox' : 'Archive', n.archived_at ? '↩' : '▤', false, { archived: !n.archived_at }),
+    act(n.read_at ? 'Mark as unread' : 'Mark as read', n.read_at ? 'unread' : 'read', !n.read_at, { read: !n.read_at }),
+    act(n.bookmarked ? 'Remove bookmark' : 'Bookmark', n.bookmarked ? 'bookmarked' : 'bookmark', !!n.bookmarked, { bookmarked: !n.bookmarked }),
+    act(n.archived_at ? 'Move back to inbox' : 'Archive', n.archived_at ? 'unarchive' : 'archive', false, { archived: !n.archived_at }),
   );
 
   li.append(face, text, actions);

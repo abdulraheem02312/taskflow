@@ -45,24 +45,33 @@ function projectChip(task) {
   return chip;
 }
 
+
 // ---------- Home: widgets ----------
+// Every number here is worked out from real data: state.tasks (/api/my-tasks),
+// state.projects (/api/projects), /api/goals, /api/people and /api/activity.
 
 const HOME_WIDGETS = {
-  overview: { title: 'My week', about: 'Due today, overdue, finished this week and open tasks', fill: fillOverview },
+  overview: { title: "Today's overview", about: 'Due today, overdue, completed this week and open tasks', fill: fillOverview },
   'my-tasks': { title: 'My tasks', about: 'Your upcoming, overdue and completed tasks', fill: fillMyTasksWidget },
-  assigned: { title: "Tasks I've assigned", about: 'Tasks you gave to teammates, and how they are going', fill: fillAssignedWidget },
+  deadlines: { title: 'Upcoming deadlines', about: 'Your tasks, projects and goals due in the next 14 days', fill: fillDeadlinesWidget },
+  projects: { title: 'Active projects', about: 'Progress, status and task counts for your projects', fill: fillProjectsWidget },
+  weekly: { title: 'Weekly activity', about: 'Your tasks completed and added each day, last 7 days', fill: fillWeeklyWidget },
+  recent: { title: 'Recent activity', about: 'The latest changes to tasks across your projects', fill: fillRecentWidget },
   people: { title: 'People', about: 'Who has overdue, finished and upcoming work', fill: fillPeopleWidget },
-  projects: { title: 'Projects', about: 'Your projects and how far along they are', fill: fillProjectsWidget },
+  assigned: { title: "Tasks I've assigned", about: 'Tasks you gave to teammates, and how they are going', fill: fillAssignedWidget },
   notepad: { title: 'Private notepad', about: 'Notes, links and reminders only you can see', fill: fillNotepadWidget },
 };
 
 const DEFAULT_LAYOUT = [
   { id: 'overview', size: 'full' },
   { id: 'my-tasks', size: 'half' },
+  { id: 'deadlines', size: 'half' },
   { id: 'projects', size: 'half' },
-  { id: 'assigned', size: 'half' },
+  { id: 'weekly', size: 'half' },
+  { id: 'recent', size: 'half' },
   { id: 'people', size: 'half' },
-  { id: 'notepad', size: 'full' },
+  { id: 'assigned', size: 'half' },
+  { id: 'notepad', size: 'half' },
 ];
 
 const homeState = {
@@ -70,37 +79,100 @@ const homeState = {
   layout: [],         // [{ id, size: 'half' | 'full', hidden }]
   notepad: '',
   people: [],         // everyone you share a project with
+  goals: [],          // your goals (for Upcoming deadlines)
+  activity: null,     // latest task history across your projects (null = not loaded yet)
+  activityTimer: null,
   built: null,        // the layout the widgets on screen were built from
   tabs: { 'my-tasks': 'upcoming', assigned: 'upcoming' },
   layoutTimer: null,
   noteTimer: null,
 };
 
-// Saved layout, plus any widget added to Taskflow after it was saved
+// Saved layout, plus any widget added to Taskflow after it was saved. A new widget
+// goes right after the one it follows in the default order, not at the very end.
 function normalizeLayout(saved) {
   const list = (Array.isArray(saved) ? saved : DEFAULT_LAYOUT)
     .filter((w) => HOME_WIDGETS[w.id])
     .map((w) => ({ id: w.id, size: w.size === 'full' ? 'full' : 'half', hidden: !!w.hidden }));
-  for (const w of DEFAULT_LAYOUT) if (!list.some((x) => x.id === w.id)) list.push({ ...w, hidden: false });
+  DEFAULT_LAYOUT.forEach((w, i) => {
+    if (list.some((x) => x.id === w.id)) return;
+    const before = DEFAULT_LAYOUT.slice(0, i).map((d) => d.id);
+    let at = -1;
+    list.forEach((x, j) => { if (before.includes(x.id)) at = j; });
+    list.splice(at + 1, 0, { ...w, hidden: false });
+  });
   return list;
 }
 
 async function loadHomeExtras() {
-  let prefs = null;
-  let people;
-  try {
-    [prefs, people] = await Promise.all([homeState.loaded ? null : api('/api/me/home'), api('/api/people')]);
-  } catch {
-    return;
-  }
+  const [prefs, people, goals] = await Promise.all([
+    homeState.loaded ? null : api('/api/me/home').catch(() => null),
+    api('/api/people').catch(() => null),
+    api('/api/goals').catch(() => null),
+  ]);
   if (prefs) {
     homeState.layout = normalizeLayout(prefs.layout);
     homeState.notepad = prefs.notepad || '';
     homeState.loaded = true;
     homeState.built = null;
   }
-  homeState.people = people;
+  if (people) homeState.people = people;
+  if (goals) homeState.goals = goals;
   if (state.page === 'home') renderHome();
+  refreshActivity();
+}
+
+// Recent activity has its own request; it is fetched again shortly after tasks change
+async function refreshActivity() {
+  try {
+    homeState.activity = await api('/api/activity?limit=8');
+  } catch {
+    homeState.activity = homeState.activity || [];
+  }
+  fillWidget('recent');
+}
+
+function fillWidget(id) {
+  if (state.page !== 'home') return;
+  const card = $('home-widgets').querySelector(`.home-widget[data-widget="${id}"]`);
+  if (card) HOME_WIDGETS[id].fill(card.querySelector('.widget-body'), card.querySelector('.widget-tools'), card);
+}
+
+// The numbers the greeting and the overview cards share
+function homeStats() {
+  const today = dateKey(new Date());
+  const weekEnd = addDays(7);
+  const mine = state.tasks.filter(isMine);
+  const open = mine.filter((t) => !t.completed);
+  const day = 86400000;
+  const now = Date.now();
+  const doneAt = (t) => (t.completed && t.completed_at ? parseServerDate(t.completed_at).getTime() : 0);
+  return {
+    today,
+    mine,
+    open,
+    dueToday: open.filter((t) => t.due_date === today),
+    overdue: open.filter((t) => t.due_date && t.due_date < today),
+    dueSoon: open.filter((t) => t.due_date && t.due_date > today && t.due_date <= weekEnd),
+    doneWeek: mine.filter((t) => doneAt(t) >= now - 7 * day).length,
+    donePrev: mine.filter((t) => doneAt(t) >= now - 14 * day && doneAt(t) < now - 7 * day).length,
+    projectCount: new Set(open.map((t) => t.project_id)).size,
+  };
+}
+
+// plural(n, word) comes from charts.js: "1 task", "3 tasks"
+
+// One plain sentence under the greeting: what needs you today
+function todayBrief(s) {
+  const strong = (text) => make('strong', '', text);
+  if (!state.projects.length) return ['Create your first project to start planning your work.'];
+  if (s.dueToday.length && s.overdue.length) {
+    return ['You have ', strong(plural(s.dueToday.length, 'task') + ' due today'), ' and ', strong(`${s.overdue.length} overdue`), '.'];
+  }
+  if (s.dueToday.length) return ['You have ', strong(plural(s.dueToday.length, 'task') + ' due today'), '.'];
+  if (s.overdue.length) return ['Nothing is due today, but ', strong(plural(s.overdue.length, 'task') + ' overdue'), ' need attention.'];
+  if (s.dueSoon.length) return ['Nothing is due today. ', strong(`${s.dueSoon.length} due`), ' in the next 7 days.'];
+  return ['Nothing is due today. Enjoy the calm.'];
 }
 
 function renderHome() {
@@ -109,18 +181,8 @@ function renderHome() {
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = (state.user?.name || '').split(/\s+/)[0];
   $('home-greeting').textContent = firstName ? `${greeting}, ${firstName}` : greeting;
-  $('home-date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  // "✓ 3 tasks completed · 2 collaborators" for the last 7 days
-  const weekAgo = Date.now() - 7 * 86400000;
-  const doneThisWeek = state.tasks.filter((t) => isMine(t) && t.completed && Date.parse(t.completed_at) >= weekAgo).length;
-  const others = Math.max(0, homeState.people.length - 1);
-  const done = make('span');
-  done.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
-  done.append(`${doneThisWeek} task${doneThisWeek === 1 ? '' : 's'} completed this week`);
-  const team = make('span');
-  team.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.5" cy="7" r="2.8"/><path d="M2.5 16a5 5 0 0 1 10 0M13 4.5a2.8 2.8 0 0 1 0 5.2M14.5 11.5a5 5 0 0 1 3 4.5"/></svg>';
-  team.append(`${others} collaborator${others === 1 ? '' : 's'}`);
-  $('home-summary').replaceChildren(done, team);
+  $('home-date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  $('home-summary').replaceChildren(...todayBrief(homeStats()));
   if (!homeState.loaded) return;
 
   const key = JSON.stringify(homeState.layout);
@@ -129,6 +191,11 @@ function renderHome() {
     const widget = HOME_WIDGETS[card.dataset.widget];
     widget.fill(card.querySelector('.widget-body'), card.querySelector('.widget-tools'), card);
   }
+  // Something may have changed (a task completed, a live update), so refresh the feed
+  // once the redraws stop (after the save has reached the server). The fetch only
+  // refills the Recent activity card, so it can never cause another renderHome().
+  clearTimeout(homeState.activityTimer);
+  homeState.activityTimer = setTimeout(refreshActivity, 1200);
 }
 
 // The cards themselves; rebuilt only when the layout changes, so typing in the
@@ -141,10 +208,12 @@ function buildHomeWidgets(key) {
 
   for (const w of visible) {
     const widget = HOME_WIDGETS[w.id];
-    const card = make('section', `widget home-widget size-${w.size}` + (w.id === 'overview' ? ' widget-bare' : ''));
+    const card = make('section', `widget home-widget home-widget-${w.id} size-${w.size}` + (w.id === 'overview' ? ' widget-bare' : ''));
     card.dataset.widget = w.id;
+    card.setAttribute('aria-label', widget.title);
     const head = make('div', 'widget-head');
-    const more = make('button', 'icon-btn widget-more', '⋯');
+    const more = make('button', 'icon-btn widget-more');
+    more.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="15" cy="10" r="1.3"/></svg>';
     more.type = 'button';
     more.title = 'Widget options';
     more.setAttribute('aria-label', `${widget.title} options`);
@@ -260,6 +329,9 @@ function openCustomizeHome() {
 }
 
 document.getElementById('home-customize').addEventListener('click', openCustomizeHome);
+document.getElementById('home-new-task').addEventListener('click', () => openNewTaskDialog());
+document.getElementById('home-new-project').addEventListener('click', () => openNewProjectDialog());
+document.getElementById('home-invite').addEventListener('click', () => openInviteDialog());
 
 // ---------- Widget contents ----------
 
@@ -308,26 +380,47 @@ function footerButton(text, onClick) {
   return btn;
 }
 
+function homeEmpty(text) {
+  return make('li', 'home-empty', text);
+}
+
+const DASH_ICONS = {
+  today: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2"/><path d="M3 8.5h14M7 3v3M13 3v3"/><circle cx="10" cy="12.5" r="1.2"/></svg>',
+  overdue: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v4M10 13.5h.01"/></svg>',
+  done: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M7 10.2l2 2 4-4.4"/></svg>',
+  open: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 5.5H16M7.5 10H16M7.5 14.5H16"/><circle cx="4" cy="5.5" r=".9"/><circle cx="4" cy="10" r=".9"/><circle cx="4" cy="14.5" r=".9"/></svg>',
+  rule: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 3L5 11h4.5L9 17l6-8h-4.5z"/></svg>',
+};
+
+// Today's overview: four metric cards, each opening My tasks
 function fillOverview(body) {
-  const today = dateKey(new Date());
-  const mine = state.tasks.filter(isMine);
-  const open = mine.filter((t) => !t.completed);
-  const weekAgo = Date.now() - 7 * 86400000;
-  const stats = [
-    { label: 'Due today', value: open.filter((t) => t.due_date === today).length, kind: 'today' },
-    { label: 'Overdue', value: open.filter((t) => t.due_date && t.due_date < today).length, kind: 'alert' },
-    { label: 'Completed, last 7 days', value: mine.filter((t) => t.completed && Date.parse(t.completed_at) >= weekAgo).length, kind: 'done' },
-    { label: 'Open tasks', value: open.length, kind: 'open' },
+  const s = homeStats();
+  const oldest = s.overdue.reduce((min, t) => (t.due_date < min ? t.due_date : min), s.today);
+  const late = Math.round((new Date(`${s.today}T00:00:00`) - new Date(`${oldest}T00:00:00`)) / 86400000);
+  const diff = s.doneWeek - s.donePrev;
+  const cards = [
+    { kind: 'today', label: 'Due today', value: s.dueToday.length,
+      note: s.dueSoon.length ? `${s.dueSoon.length} more in the next 7 days` : 'Nothing else due this week' },
+    { kind: 'overdue', label: 'Overdue', value: s.overdue.length,
+      note: s.overdue.length ? `Oldest is ${plural(late, 'day')} late` : 'All caught up' },
+    { kind: 'done', label: 'Completed this week', value: s.doneWeek,
+      note: diff === 0 ? 'Same as the 7 days before' : `${diff > 0 ? '+' : ''}${diff} vs the 7 days before` },
+    { kind: 'open', label: 'Open tasks', value: s.open.length,
+      note: s.open.length ? `Across ${plural(s.projectCount, 'project')}` : 'Nothing open right now' },
   ];
-  const box = make('div', 'stats');
-  for (const s of stats) {
-    // The number only gets its color when there is something to show (0 stays calm)
-    const card = make('a', `stat ${s.kind}` + (s.value ? '' : ' zero'));
+  const grid = make('div', 'metric-grid');
+  for (const c of cards) {
+    const card = make('a', `metric metric-${c.kind}` + (c.value ? '' : ' is-zero'));
     card.href = '/app/my-tasks';
-    card.append(make('span', 'stat-value', String(s.value)), make('span', 'stat-label', s.label));
-    box.append(card);
+    card.setAttribute('aria-label', `${c.label}: ${c.value}. ${c.note}. Open My tasks`);
+    const top = make('span', 'metric-top');
+    const icon = make('span', 'metric-icon');
+    icon.innerHTML = DASH_ICONS[c.kind];
+    top.append(make('span', 'metric-label', c.label), icon);
+    card.append(top, make('span', 'metric-value', String(c.value)), make('span', 'metric-note', c.note));
+    grid.append(card);
   }
-  body.replaceChildren(box);
+  body.replaceChildren(grid);
 }
 
 function fillMyTasksWidget(body, tools) {
@@ -335,19 +428,233 @@ function fillMyTasksWidget(body, tools) {
   const tab = homeState.tabs['my-tasks'];
   const list = pickTab(state.tasks.filter(isMine), tab);
   const ul = make('ul', 'home-list');
-  for (const task of list.slice(0, 7)) ul.append(buildHomeRow(task));
+  for (const task of list.slice(0, 6)) ul.append(buildHomeRow(task));
   if (!list.length) {
-    const empty = {
+    ul.append(homeEmpty({
       upcoming: state.projects.length ? 'Nothing coming up. Enjoy the calm.' : 'Create a project to start adding tasks.',
       overdue: 'No overdue tasks. Nice work.',
       completed: 'Tasks you complete will show up here.',
-    };
-    ul.append(make('li', 'home-empty', empty[tab]));
+    }[tab]));
   }
   body.replaceChildren(ul, widgetFooter(
     footerButton('+ Create task', () => openNewTaskDialog()),
-    footerLink(list.length > 7 ? `View all ${list.length}` : 'View all tasks', '/app/my-tasks'),
+    footerLink(list.length > 6 ? `View all ${list.length}` : 'View all tasks', '/app/my-tasks'),
   ));
+}
+
+// Next 14 days: your tasks, plus project and goal due dates
+function fillDeadlinesWidget(body) {
+  const today = dateKey(new Date());
+  const end = addDays(14);
+  const soon = (d) => d && d >= today && d <= end;
+  const items = [
+    ...state.tasks.filter((t) => isMine(t) && !t.completed && soon(t.due_date)).map((t) => {
+      const project = projectOf(t);
+      return { date: t.due_date, kind: 'Task', order: 2, name: t.title, meta: project?.name || t.project_name,
+        color: project?.color || t.project_color, open: () => openDetail(t.id), selected: t.id === state.openTaskId };
+    }),
+    ...state.projects.filter((p) => !p.archived && p.status !== 'complete' && soon(p.due_date)).map((p) => ({
+      date: p.due_date, kind: 'Project', order: 0, name: p.name, meta: `${plural(p.open_tasks || 0, 'open task')}`,
+      color: p.color, href: `/app/projects/${p.id}`,
+    })),
+    ...homeState.goals.filter((g) => g.status !== 'complete' && (g.progress ?? 0) < 100 && soon(g.due_date)).map((g) => ({
+      date: g.due_date, kind: 'Goal', order: 1, name: g.title, meta: `${g.progress ?? 0}% done`, href: '/app/goals',
+    })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order);
+
+  const ul = make('ul', 'deadline-list');
+  for (const item of items.slice(0, 6)) {
+    const li = make('li');
+    const row = make(item.href ? 'a' : 'button', 'deadline-row' + (item.selected ? ' selected' : ''));
+    if (item.href) row.href = item.href;
+    else {
+      row.type = 'button';
+      row.addEventListener('click', item.open);
+    }
+    const d = new Date(`${item.date}T00:00:00`);
+    const tile = make('span', 'deadline-date' + (item.date === today ? ' is-today' : ''));
+    tile.append(make('span', 'deadline-month', d.toLocaleDateString(undefined, { month: 'short' })),
+      make('span', 'deadline-day', String(d.getDate())));
+    const main = make('span', 'deadline-main');
+    const meta = make('span', 'deadline-meta');
+    const kind = make('span', `deadline-kind kind-${item.kind.toLowerCase()}`, item.kind);
+    meta.append(kind);
+    if (item.meta) {
+      if (item.color) {
+        const dot = make('span', 'project-dot');
+        dot.style.background = item.color;
+        meta.append(dot);
+      }
+      meta.append(make('span', 'deadline-sub', item.meta));
+    }
+    main.append(make('span', 'deadline-name', item.name), meta);
+    const days = Math.round((d - new Date(`${today}T00:00:00`)) / 86400000);
+    const when = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+    row.append(tile, main, make('span', 'deadline-when' + (days <= 1 ? ' is-soon' : ''), when));
+    li.append(row);
+    ul.append(li);
+  }
+  if (!items.length) ul.append(homeEmpty('No deadlines in the next 14 days.'));
+  body.replaceChildren(ul, widgetFooter(
+    make('span', 'widget-count', items.length ? `${plural(items.length, 'deadline')} in the next 14 days` : ''),
+    footerLink('View my tasks', '/app/my-tasks'),
+  ));
+}
+
+// Active projects: everything not archived and not marked Complete, most recently worked on first
+function fillProjectsWidget(body) {
+  const active = state.projects
+    .filter((p) => !p.archived && p.status !== 'complete')
+    .sort((a, b) => (b.last_task_at || '').localeCompare(a.last_task_at || '') || a.id - b.id);
+  const ul = make('ul', 'dash-projects');
+  for (const project of active.slice(0, 5)) {
+    const total = project.total_tasks || 0;
+    const done = total - (project.open_tasks || 0);
+    const percent = total ? Math.round((done / total) * 100) : 0;
+
+    const li = make('li');
+    const link = make('a', 'dash-project');
+    link.href = `/app/projects/${project.id}`;
+    const icon = make('span', 'dash-project-icon', projectInitial(project));
+    icon.style.background = project.color;
+    const main = make('span', 'dash-project-main');
+    const meta = make('span', 'dash-project-meta', total ? `${done} of ${plural(total, 'task')} done` : 'No tasks yet');
+    if (project.overdue_tasks) meta.append(make('span', 'dash-project-late', ` · ${project.overdue_tasks} overdue`));
+    main.append(make('span', 'dash-project-name', project.name), meta);
+    const status = make('span', `dash-status status-${project.status || 'none'}`, STATUS_INFO[project.status] || 'No status');
+    const progress = make('span', 'dash-project-progress');
+    const bar = make('span', 'ds-progress');
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuenow', String(percent));
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.setAttribute('aria-label', `${project.name} progress`);
+    const fill = make('span');
+    fill.style.width = `${percent}%`;
+    bar.append(fill);
+    progress.append(bar, make('span', 'dash-project-percent', `${percent}%`));
+    link.append(icon, main, status, progress);
+    li.append(link);
+    ul.append(li);
+  }
+  if (!active.length) {
+    ul.append(homeEmpty(state.projects.length ? 'All your projects are complete or archived.' : 'No projects yet. Create one to get going.'));
+  }
+  body.replaceChildren(ul, widgetFooter(
+    footerButton('+ New project', () => openNewProjectDialog()),
+    footerLink(active.length > 5 ? `View all ${active.length}` : 'View all projects', '/app/projects'),
+  ));
+}
+
+// Last 7 days of your tasks: completed (lime) and added (orange) per day
+function fillWeeklyWidget(body, tools) {
+  const mine = state.tasks.filter(isMine);
+  const today = dateKey(new Date());
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    days.push({ key: dateKey(d), date: d, done: 0, added: 0 });
+  }
+  const byKey = new Map(days.map((d) => [d.key, d]));
+  for (const t of mine) {
+    if (t.completed && t.completed_at) {
+      const day = byKey.get(dateKey(parseServerDate(t.completed_at)));
+      if (day) day.done += 1;
+    }
+    if (t.created_at) {
+      const day = byKey.get(dateKey(parseServerDate(t.created_at)));
+      if (day) day.added += 1;
+    }
+  }
+  const totalDone = days.reduce((n, d) => n + d.done, 0);
+  const totalAdded = days.reduce((n, d) => n + d.added, 0);
+  const max = Math.max(1, ...days.map((d) => Math.max(d.done, d.added)));
+
+  const legend = make('div', 'week-legend');
+  legend.append(make('span', 'week-key key-done', `${totalDone} completed`), make('span', 'week-key key-added', `${totalAdded} added`));
+  tools.replaceChildren(legend);
+
+  const chart = make('div', 'week-chart');
+  chart.setAttribute('role', 'img');
+  chart.setAttribute('aria-label', `Last 7 days: ${totalDone} tasks completed, ${totalAdded} added. `
+    + days.map((d) => `${d.date.toLocaleDateString(undefined, { weekday: 'long' })} ${d.done} completed, ${d.added} added`).join('; '));
+  for (const d of days) {
+    const col = make('div', 'week-col' + (d.key === today ? ' is-today' : ''));
+    col.title = `${d.date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}: ${d.done} completed, ${d.added} added`;
+    const bars = make('div', 'week-bars');
+    for (const [kind, n] of [['done', d.done], ['added', d.added]]) {
+      const bar = make('span', `week-bar bar-${kind}` + (n ? '' : ' is-zero'));
+      bar.style.height = `${(n / max) * 100}%`;
+      if (n) bar.append(make('span', 'week-num', String(n)));
+      bars.append(bar);
+    }
+    col.append(bars, make('span', 'week-day', d.key === today ? 'Today' : d.date.toLocaleDateString(undefined, { weekday: 'short' })));
+    chart.append(col);
+  }
+  const parts = [chart];
+  if (!totalDone && !totalAdded) parts.push(make('p', 'week-note', 'No tasks completed or added in the last 7 days.'));
+  body.replaceChildren(...parts);
+}
+
+// "marked this task complete" reads better in a feed as "marked <title> complete"
+function feedParts(e) {
+  const out = [];
+  let named = false;
+  for (const part of eventParts(e)) {
+    if (typeof part === 'string' && part.includes('this task')) {
+      const [before, after] = part.split('this task');
+      out.push(before, { v: e.task_title }, after);
+      named = true;
+    } else {
+      out.push(part);
+    }
+  }
+  if (!named) out.push(' on ', { v: e.task_title });
+  return out.filter((p) => p !== '');
+}
+
+function fillRecentWidget(body) {
+  const list = homeState.activity;
+  const ul = make('ul', 'dash-feed');
+  if (!list) {
+    for (let i = 0; i < 4; i++) ul.append(make('li', 'ds-skeleton is-row'));
+    body.replaceChildren(ul);
+    return;
+  }
+  for (const e of list.slice(0, 6)) {
+    const li = make('li');
+    const row = make('button', 'feed-row' + (e.task_id === state.openTaskId ? ' selected' : ''));
+    row.type = 'button';
+    row.addEventListener('click', () => {
+      if (state.tasks.some((t) => t.id === e.task_id)) openDetail(e.task_id);
+      else navigate(`/app/projects/${e.project_id}?task=${e.task_id}`);
+    });
+    let who;
+    if (e.source === 'user' && e.actor_id) {
+      who = avatar({ id: e.actor_id, name: e.actor_name || 'Someone' });
+    } else {
+      who = make('span', 'feed-system');
+      who.innerHTML = DASH_ICONS.rule;
+    }
+    const main = make('span', 'feed-main');
+    const text = make('span', 'feed-text');
+    const actor = e.actor_id === state.user.id && e.source === 'user' ? 'You' : eventActor(e);
+    text.append(make('span', 'feed-actor', actor), ' ');
+    for (const part of feedParts(e)) text.append(typeof part === 'string' ? part : make('span', 'feed-value', part.v ?? ''));
+    const meta = make('span', 'feed-meta');
+    const dot = make('span', 'project-dot');
+    dot.style.background = e.project_color;
+    const time = make('span', 'feed-time', timeAgo(e.created_at));
+    time.title = parseServerDate(e.created_at).toLocaleString();
+    meta.append(dot, make('span', 'feed-project', e.project_name), time);
+    main.append(text, meta);
+    row.append(who, main);
+    li.append(row);
+    ul.append(li);
+  }
+  if (!list.length) ul.append(homeEmpty('Changes to tasks in your projects will show up here.'));
+  body.replaceChildren(ul);
 }
 
 function fillAssignedWidget(body, tools) {
@@ -358,20 +665,15 @@ function fillAssignedWidget(body, tools) {
   const list = pickTab(given, tab);
 
   const ul = make('ul', 'home-list');
-  for (const task of list.slice(0, 7)) {
-    const li = buildHomeRow(task, { withProject: false });
-    li.append(avatar({ id: task.assignee_id, name: task.assignee_name }));
-    ul.append(li);
-  }
+  for (const task of list.slice(0, 6)) ul.append(buildHomeRow(task));
   const alone = homeState.people.length <= 1;
   if (!list.length) {
-    const text = alone ? 'Invite teammates, then assign them tasks to track them here.'
+    ul.append(homeEmpty(alone ? 'Invite teammates, then assign them tasks to track them here.'
       : {
         upcoming: 'When you assign a task to a teammate, you can follow it here.',
         overdue: 'Nothing you assigned is overdue.',
         completed: 'Tasks your teammates finish show up here.',
-      }[tab];
-    ul.append(make('li', 'home-empty', text));
+      }[tab]));
   }
   body.replaceChildren(ul, widgetFooter(alone
     ? footerButton('+ Invite teammates', () => openInviteDialog())
@@ -389,7 +691,7 @@ function fillPeopleWidget(body) {
   for (const person of people) {
     const theirs = state.tasks.filter((t) => (person.id === me ? isMine(t) : t.assignee_id === person.id));
     const overdue = theirs.filter((t) => !t.completed && t.due_date && t.due_date < today).length;
-    const done = theirs.filter((t) => t.completed && Date.parse(t.completed_at) >= weekAgo).length;
+    const done = theirs.filter((t) => t.completed && t.completed_at && parseServerDate(t.completed_at).getTime() >= weekAgo).length;
     const upcoming = theirs.filter((t) => !t.completed && t.due_date && t.due_date >= today && t.due_date <= week).length;
 
     const li = make('li', 'person-row');
@@ -412,43 +714,6 @@ function fillPeopleWidget(body) {
     parts.push(widgetFooter(footerButton('+ Invite teammates', () => openInviteDialog())));
   }
   body.replaceChildren(...parts);
-}
-
-function fillProjectsWidget(body, tools, card) {
-  const grid = make('div', 'project-grid' + (card.classList.contains('size-full') ? ' wide' : ''));
-  for (const project of state.projects.filter((p) => !p.archived).slice(0, 8)) {
-    const total = project.total_tasks || 0;
-    const done = total - (project.open_tasks || 0);
-    const percent = total ? Math.round((done / total) * 100) : 0;
-
-    const link = make('a', 'project-card');
-    link.href = `/app/projects/${project.id}`;
-    const icon = make('span', 'project-color', projectInitial(project));
-    icon.style.background = project.color;
-    const info = make('span', 'project-card-info');
-    info.append(
-      make('span', 'project-card-name', project.name),
-      make('span', 'project-card-meta', total ? `${done} of ${total} done` : 'No tasks yet'),
-    );
-    const bar = make('span', 'progress');
-    bar.setAttribute('role', 'progressbar');
-    bar.setAttribute('aria-valuenow', String(percent));
-    bar.setAttribute('aria-label', `${project.name} progress`);
-    const fill = make('span');
-    fill.style.width = `${percent}%`;
-    fill.style.setProperty('--fill', project.color);
-    bar.append(fill);
-    link.append(icon, info, bar);
-    grid.append(link);
-  }
-
-  const add = make('button', 'project-card add');
-  add.type = 'button';
-  add.innerHTML = '<span class="plus">+</span><span>New project</span>';
-  add.addEventListener('click', () => openNewProjectDialog());
-  grid.append(add);
-  body.replaceChildren(grid, widgetFooter(footerLink(
-    state.projects.length > 8 ? `View all ${state.projects.length} projects` : 'View all projects', '/app/projects')));
 }
 
 // Saved to your account a moment after you stop typing
@@ -477,15 +742,24 @@ function fillNotepadWidget(body, tools) {
   body.replaceChildren(area);
 }
 
-function buildHomeRow(task, { withProject = true } = {}) {
+// One task: complete button, name, project, assignee and due date
+function buildHomeRow(task) {
   const li = make('li', 'home-row'
     + (task.completed ? ' done' : '')
-    + (task.id === state.openTaskId ? ' selected' : '')
-    + (withProject ? '' : ' no-project'));
-  li.append(createCheck(task), make('span', 'home-title', task.title));
-  if (withProject) li.append(projectChip(task));
-  li.append(make('span', 'home-due' + (isOverdue(task) ? ' overdue' : ''), formatDue(task.due_date)));
+    + (task.id === state.openTaskId ? ' selected' : ''));
+  const check = createCheck(task);
+  check.setAttribute('aria-label', `${task.completed ? 'Mark incomplete' : 'Mark complete'}: ${task.title}`);
+  const title = make('span', 'home-title', task.title);
+  const who = task.assignee_id
+    ? avatar({ id: task.assignee_id, name: task.assignee_name || 'Assignee' })
+    : make('span', 'avatar avatar-sm home-unassigned');
+  if (!task.assignee_id) who.title = 'Unassigned';
+  const today = dateKey(new Date());
+  const due = make('span', 'home-due'
+    + (isOverdue(task) ? ' overdue' : '')
+    + (!task.completed && task.due_date === today ? ' today' : ''), task.due_date ? formatDue(task.due_date) : 'No date');
+  if (!task.due_date) due.classList.add('none');
+  li.append(check, title, projectChip(task), who, due);
   li.addEventListener('click', () => openDetail(task.id));
   return li;
 }
-

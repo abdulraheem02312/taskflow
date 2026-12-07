@@ -140,6 +140,8 @@ document.addEventListener('keydown', (e) => {
   if (document.querySelector('.modal-backdrop, .menu, #palette:not([hidden])')) return;
   const id = state.openTaskId;
   setTimeout(() => {
+    // Not when something opened in the meantime (Ctrl+K right after Esc): it keeps the focus
+    if (document.querySelector('.modal-backdrop, .menu, #palette:not([hidden])')) return;
     if (!state.openTaskId && itemFor(id)) selectTask(id);
   }, 0);
 }, true);

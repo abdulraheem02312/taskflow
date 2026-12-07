@@ -159,7 +159,7 @@ function buildTlToolbar(tasks) {
   today.addEventListener('click', () => {
     const scroll = $('timeline-view').querySelector('.tl-scroll');
     const x = dayX(keyToDate(dateKey(new Date())));
-    scroll.scrollTo({ left: x - (scroll.clientWidth - nameWidth()) / 4, behavior: 'smooth' });
+    scroll.scrollTo({ left: x - (scroll.clientWidth - nameWidth()) / 4, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   });
 
   const zooms = make('div', 'tl-zoom');

@@ -289,6 +289,7 @@ function openLightbox(attachment) {
   const closeBtn = make('button', 'icon-btn', '×');
   closeBtn.type = 'button';
   closeBtn.title = 'Close';
+  closeBtn.setAttribute('aria-label', 'Close');
   bar.append(make('span', 'lightbox-name', attachment.name), make('span', 'lightbox-size', formatSize(attachment.size)), download, closeBtn);
 
   const inner = make('div', 'lightbox-inner');
@@ -304,6 +305,7 @@ function openLightbox(attachment) {
   }
   // Escape closes the preview only, not the task panel behind it
   function onKey(e) {
+    if (e.key === 'Tab') return keepTabInside(e, inner);
     if (e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();

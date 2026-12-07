@@ -34,11 +34,17 @@ function renderProjectStats(active) {
     ['Overdue tasks', overdue, overdue ? 'bad' : ''],
     ['At risk or off track', risky, risky ? 'warn' : ''],
   ];
-  $('projects-stats').replaceChildren(...stats.map(([label, value, tone]) => {
+  $('projects-stats').replaceChildren(...statCards(stats));
+}
+
+// Summary cards (label, number, tone: '' | 'bad' | 'warn' | 'good'), shared by
+// Projects, Goals and Portfolios so the three pages read the same way
+function statCards(stats) {
+  return stats.map(([label, value, tone]) => {
     const box = make('div', 'proj-stat' + (tone ? ` ${tone}` : ''));
     box.append(make('span', 'proj-stat-value', String(value)), make('span', 'proj-stat-label', label));
     return box;
-  }));
+  });
 }
 
 function renderProjectsPage() {
@@ -120,7 +126,8 @@ function memberStack(project) {
 }
 
 function favButton(project) {
-  const fav = make('button', 'proj-fav' + (project.favorite ? ' on' : ''), project.favorite ? '★' : '☆');
+  const fav = make('button', 'proj-fav' + (project.favorite ? ' on' : ''));
+  fav.innerHTML = STAR_ICON;
   fav.type = 'button';
   fav.title = project.favorite ? 'Remove from favorites' : 'Add to favorites';
   fav.setAttribute('aria-pressed', String(!!project.favorite));

@@ -6,106 +6,160 @@
   <title>Taskflow</title>
   <link rel="icon" href="/img/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-  <meta name="theme-color" content="#050505">
+  <meta name="theme-color" content="#111111">
   <!-- Apply the saved theme before the first paint, so the page never flashes the wrong colors -->
   <script>(function(){var M={midnight:"dark",forest:"dark",sand:"light",rose:"light"};var p="system";try{p=localStorage.getItem("theme")||"system"}catch(e){}var t=p==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(M[p]||(p==="light"?"light":"dark"));var h=document.documentElement;h.dataset.theme=t;if(M[p])h.dataset.palette=p;else delete h.dataset.palette;})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/system.css">
 </head>
 <body class="app-page">
-  <!-- Top bar: sidebar toggle, Create, Search and the account menu -->
-  <header class="topbar">
-    <button class="icon-btn topbar-menu" id="sidebar-toggle" type="button" title="Show or hide the sidebar" aria-label="Show or hide the sidebar">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg>
-    </button>
-    <a class="logo topbar-logo" href="/app"><img class="logo-mark" src="/img/logo.png" alt="" width="24" height="24"><span>Taskflow</span></a>
-    <button class="create-btn" id="create-btn" type="button" aria-haspopup="menu" aria-expanded="false">
-      <span class="create-plus" aria-hidden="true">+</span><span class="create-label">Create</span>
-    </button>
-    <button class="topbar-search" id="open-search" type="button">
-      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
-      <span>Search tasks and projects</span>
-      <kbd>Ctrl K</kbd>
-    </button>
-    <button class="icon-btn theme-toggle" type="button" aria-label="Switch between light and dark" title="Light / dark"><svg class="ti-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3L6 14M14 6l1.3-1.3"/></svg><svg class="ti-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 12.5A6.5 6.5 0 0 1 7.5 4a6.5 6.5 0 1 0 8.5 8.5z"/></svg></button>
-    <button class="user-btn" id="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Account">
-      <span class="avatar" id="user-avatar"></span>
-    </button>
-  </header>
-
   <div class="app-body">
-  <aside class="sidebar" id="sidebar">
-    <nav class="side-nav">
-      <a class="side-link" href="/app" data-page="home">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9.5L10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1z"/></svg>
-        <span>Home</span>
+  <!-- Sidebar: full on desktop (or a slim icon rail), a rail on tablets, a drawer on phones -->
+  <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+    <div class="sidebar-top">
+      <a class="logo sidebar-brand" href="/app" aria-label="Taskflow home">
+        <img class="logo-mark" src="/img/logo.png" alt="" width="24" height="24">
+        <span class="sidebar-brand-name">Taskflow</span>
       </a>
-      <a class="side-link" href="/app/my-tasks" data-page="my-tasks">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M7 10.2l2 2 4-4.4"/></svg>
-        <span>My tasks</span>
-        <span class="side-count" id="my-tasks-count"></span>
-      </a>
-      <a class="side-link" href="/app/inbox" data-page="inbox">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11l2.2-6.2A1.2 1.2 0 0 1 6.3 4h7.4a1.2 1.2 0 0 1 1.1.8L17 11v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 11h4l1 2h4l1-2h4"/></svg>
-        <span>Inbox</span>
-        <span class="side-badge" id="inbox-count" hidden></span>
-      </a>
-    </nav>
+      <button class="icon-btn sidebar-close" id="sidebar-close" type="button" aria-label="Close menu" title="Close menu">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>
+      </button>
+    </div>
 
-    <nav class="side-nav">
-      <a class="side-link" href="/app/projects" data-page="projects">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 8.3v6.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/></svg>
-        <span>Projects</span>
-      </a>
-      <a class="side-link" href="/app/portfolios" data-page="portfolios">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="6" width="14" height="10" rx="1.5"/><path d="M7.5 6V4.5h5V6M3 10.5h14"/></svg>
-        <span>Portfolios</span>
-      </a>
-      <a class="side-link" href="/app/goals" data-page="goals">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><circle cx="10" cy="10" r=".6"/></svg>
-        <span>Goals</span>
-      </a>
-      <a class="side-link" href="/app/reporting" data-page="reporting">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M8.7 16V5M13.3 16v-5M18 16H2"/></svg>
-        <span>Reporting</span>
-      </a>
-    </nav>
+    <div class="sidebar-scroll">
+      <nav class="side-nav" aria-label="Main">
+        <a class="side-link" href="/app" data-page="home">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9.5L10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1z"/></svg>
+          <span class="side-label">Home</span>
+        </a>
+        <a class="side-link" href="/app/my-tasks" data-page="my-tasks">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M7 10.2l2 2 4-4.4"/></svg>
+          <span class="side-label">My tasks</span>
+          <span class="side-count" id="my-tasks-count"></span>
+        </a>
+        <a class="side-link" href="/app/inbox" data-page="inbox">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11l2.2-6.2A1.2 1.2 0 0 1 6.3 4h7.4a1.2 1.2 0 0 1 1.1.8L17 11v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 11h4l1 2h4l1-2h4"/></svg>
+          <span class="side-label">Inbox</span>
+          <span class="side-badge" id="inbox-count" hidden></span>
+        </a>
+      </nav>
 
-    <div class="sidebar-section">
-      <div id="favorites-group" hidden>
-        <div class="sidebar-heading"><span>Favorites</span></div>
-        <ul class="project-list" id="favorite-list"></ul>
+      <nav class="side-nav" aria-label="Work">
+        <a class="side-link" href="/app/projects" data-page="projects">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 8.3v6.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/></svg>
+          <span class="side-label">Projects</span>
+        </a>
+        <a class="side-link" href="/app/portfolios" data-page="portfolios">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="6" width="14" height="10" rx="1.5"/><path d="M7.5 6V4.5h5V6M3 10.5h14"/></svg>
+          <span class="side-label">Portfolios</span>
+        </a>
+        <a class="side-link" href="/app/goals" data-page="goals">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><circle cx="10" cy="10" r=".6"/></svg>
+          <span class="side-label">Goals</span>
+        </a>
+        <a class="side-link" href="/app/reporting" data-page="reporting">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16V9M8.7 16V5M13.3 16v-5M18 16H2"/></svg>
+          <span class="side-label">Reporting</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-group" id="favorites-group" hidden>
+          <div class="sidebar-heading"><span>Favorites</span></div>
+          <ul class="project-list" id="favorite-list"></ul>
+        </div>
+        <div class="sidebar-group">
+          <div class="sidebar-heading">
+            <span>My projects</span>
+            <button class="icon-btn" id="new-project-btn" type="button" title="New project" aria-label="New project">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5v10M5 10h10"/></svg>
+            </button>
+          </div>
+          <ul class="project-list" id="project-list"></ul>
+        </div>
       </div>
-      <div class="sidebar-heading">
-        <span>My projects</span>
-        <button class="icon-btn" id="new-project-btn" type="button" title="New project" aria-label="New project">+</button>
-      </div>
-      <ul class="project-list" id="project-list"></ul>
     </div>
 
     <div class="sidebar-footer">
-      <button class="btn btn-ghost invite-btn" id="invite-btn" type="button">
-        <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="7" r="3"/><path d="M2.5 16a5.5 5.5 0 0 1 11 0M15 6v6M12 9h6"/></svg>
-        Invite teammates
+      <a class="side-link" href="/app/settings" data-page="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:1.8"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span class="side-label">Settings</span>
+      </a>
+      <button class="side-link invite-btn" id="invite-btn" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="7" r="3"/><path d="M2.5 16a5.5 5.5 0 0 1 11 0M15 6v6M12 9h6"/></svg>
+        <span class="side-label">Invite teammates</span>
+      </button>
+      <button class="sidebar-profile" id="sidebar-profile" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Account">
+        <span class="avatar" id="sidebar-avatar" aria-hidden="true"></span>
+        <span class="sidebar-profile-text">
+          <span class="sidebar-profile-name" id="sidebar-user-name"></span>
+          <span class="sidebar-profile-email" id="sidebar-user-email"></span>
+        </span>
+        <svg class="sidebar-profile-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 8l3-3 3 3M7 12l3 3 3-3"/></svg>
       </button>
     </div>
   </aside>
 
+  <div class="app-column">
+  <!-- Top bar: sidebar toggle, Search (Ctrl K), Create, Inbox, theme and the account menu -->
+  <header class="topbar">
+    <button class="icon-btn topbar-menu" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" title="Collapse sidebar" aria-label="Collapse sidebar">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>
+    </button>
+    <a class="logo topbar-logo" href="/app" aria-label="Taskflow home"><img class="logo-mark" src="/img/logo.png" alt="" width="24" height="24"></a>
+    <button class="topbar-search" id="open-search" type="button" aria-label="Search tasks and projects">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      <span>Search tasks and projects</span>
+      <kbd>Ctrl K</kbd>
+    </button>
+    <div class="topbar-actions">
+      <button class="create-btn" id="create-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Create">
+        <span class="create-plus" aria-hidden="true">+</span><span class="create-label">Create</span>
+      </button>
+      <a class="icon-btn topbar-icon topbar-inbox" id="topbar-inbox" href="/app/inbox" aria-label="Inbox" title="Inbox">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8.2a5 5 0 0 1 10 0c0 4.6 1.8 6 1.8 6H3.2S5 12.8 5 8.2z"/><path d="M8.4 16.8a1.8 1.8 0 0 0 3.2 0"/></svg>
+        <span class="topbar-badge" id="topbar-inbox-count" hidden></span>
+      </a>
+      <button class="icon-btn topbar-icon theme-btn" id="theme-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Theme" title="Theme"></button>
+      <button class="user-btn" id="user-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Account">
+        <span class="avatar" id="user-avatar"></span>
+      </button>
+    </div>
+  </header>
+
+  <div class="app-content">
+
   <main class="main">
     <!-- Home -->
     <section class="page" id="home-page" hidden>
-      <header class="page-header">
+      <header class="page-header home-header">
         <div class="page-heading">
           <div class="page-date" id="home-date"></div>
           <h1 id="home-greeting">Welcome</h1>
+          <p class="home-brief" id="home-summary"></p>
         </div>
-        <div class="home-summary" id="home-summary"></div>
-        <button class="btn btn-ghost page-action" id="home-customize" type="button">
-          <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h7M15 6h1M4 14h1M9 14h7"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>
-          <span class="btn-label">Add widgets</span>
-        </button>
+        <!-- Quick actions: each one opens an existing dialog -->
+        <div class="home-quick" role="group" aria-label="Quick actions">
+          <button class="btn btn-primary btn-sm" id="home-new-task" type="button">
+            <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>
+            <span>New task</span>
+          </button>
+          <button class="btn btn-sm" id="home-new-project" type="button">
+            <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3.2l1.6 1.8h6.2A1.5 1.5 0 0 1 17 8.3v6.2a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"/></svg>
+            <span>New project</span>
+          </button>
+          <button class="btn btn-sm" id="home-invite" type="button">
+            <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="7" r="3"/><path d="M2.5 16a5.5 5.5 0 0 1 11 0M15 6v6M12 9h6"/></svg>
+            <span>Invite</span>
+          </button>
+          <button class="btn btn-ghost btn-sm" id="home-customize" type="button" title="Show, hide and arrange the Home widgets">
+            <svg class="btn-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h7M15 6h1M4 14h1M9 14h7"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>
+            <span class="btn-label">Customize</span>
+          </button>
+        </div>
       </header>
       <div class="page-body">
         <div class="home-widgets" id="home-widgets"></div>
@@ -220,6 +274,33 @@
         </div>
         <button class="btn btn-primary" id="mt-add" type="button">+ Add task</button>
       </header>
+      <div class="filter-bar mt-toolbar" id="mt-toolbar" role="group" aria-label="Filter and sort my tasks">
+        <select id="mt-filter-project" title="Filter by project" aria-label="Filter by project">
+          <option value="">All projects</option>
+        </select>
+        <select id="mt-filter-due" title="Filter by due date" aria-label="Filter by due date">
+          <option value="">Any due date</option>
+          <option value="overdue">Overdue</option>
+          <option value="today">Due today</option>
+          <option value="week">Next 7 days</option>
+          <option value="none">No due date</option>
+        </select>
+        <select id="mt-filter-priority" title="Filter by priority" aria-label="Filter by priority">
+          <option value="">Any priority</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+          <option value="none">No priority</option>
+        </select>
+        <select id="mt-sort" title="Sort tasks" aria-label="Sort tasks">
+          <option value="due">Sort: Due date</option>
+          <option value="priority">Sort: Priority</option>
+          <option value="project">Sort: Project</option>
+          <option value="title">Sort: Title</option>
+        </select>
+        <button type="button" class="btn-link" id="mt-filter-clear" hidden>Clear filters</button>
+        <span class="filter-count" id="mt-filter-count"></span>
+      </div>
       <div class="page-body" id="mytasks-body"></div>
     </section>
 
@@ -258,8 +339,17 @@
         </div>
       </header>
       <div class="page-body">
+        <div class="settings-layout">
+        <nav class="settings-nav" id="settings-nav" aria-label="Settings sections">
+          <button type="button" data-target="settings-profile">Profile</button>
+          <button type="button" data-target="settings-appearance">Appearance</button>
+          <button type="button" data-target="email-settings">Notifications</button>
+          <button type="button" data-target="settings-password">Password</button>
+          <button type="button" data-target="settings-security">Security</button>
+          <button type="button" data-target="settings-delete" class="danger">Delete account</button>
+        </nav>
         <div class="settings">
-          <section class="settings-card">
+          <section class="settings-card" id="settings-profile">
             <div class="settings-card-head">
               <h2>Profile</h2>
               <p>How your teammates see you.</p>
@@ -285,7 +375,7 @@
             </form>
           </section>
 
-          <section class="settings-card">
+          <section class="settings-card" id="settings-appearance">
             <div class="settings-card-head">
               <h2>Appearance</h2>
               <p>Choose how Taskflow looks. System follows your device's light or dark setting.</p>
@@ -308,22 +398,22 @@
               </label>
               <label class="theme-option">
                 <input type="radio" name="theme" value="midnight">
-                <span class="theme-preview" style="background:#070b1a" aria-hidden="true"><i style="background:#0d1326;border-right:1px solid #1c2547"></i><b style="background:#8aa4ff"></b><b style="background:#1c2547"></b></span>
+                <span class="theme-preview" style="background:#070b1a" aria-hidden="true"><i style="background:#0d1326;border-right:1px solid #1c2547"></i><b style="background:#f97316"></b><b style="background:#1c2547"></b></span>
                 <span class="theme-name">Midnight</span>
               </label>
               <label class="theme-option">
                 <input type="radio" name="theme" value="forest">
-                <span class="theme-preview" style="background:#07120d" aria-hidden="true"><i style="background:#0e1c15;border-right:1px solid #1a3326"></i><b style="background:#6ee7a0"></b><b style="background:#1a3326"></b></span>
+                <span class="theme-preview" style="background:#07120d" aria-hidden="true"><i style="background:#0e1c15;border-right:1px solid #1a3326"></i><b style="background:#f97316"></b><b style="background:#1a3326"></b></span>
                 <span class="theme-name">Forest</span>
               </label>
               <label class="theme-option">
                 <input type="radio" name="theme" value="sand">
-                <span class="theme-preview" style="background:#f6f1e7" aria-hidden="true"><i style="background:#fffaf0;border-right:1px solid #e8dfcc"></i><b style="background:#b45309"></b><b style="background:#e8dfcc"></b></span>
+                <span class="theme-preview" style="background:#f6f1e7" aria-hidden="true"><i style="background:#fffaf0;border-right:1px solid #e8dfcc"></i><b style="background:#f97316"></b><b style="background:#e8dfcc"></b></span>
                 <span class="theme-name">Sand</span>
               </label>
               <label class="theme-option">
                 <input type="radio" name="theme" value="rose">
-                <span class="theme-preview" style="background:#fbf1f3" aria-hidden="true"><i style="background:#fff8f9;border-right:1px solid #f0d8de"></i><b style="background:#be185d"></b><b style="background:#f0d8de"></b></span>
+                <span class="theme-preview" style="background:#fbf1f3" aria-hidden="true"><i style="background:#fff8f9;border-right:1px solid #f0d8de"></i><b style="background:#f97316"></b><b style="background:#f0d8de"></b></span>
                 <span class="theme-name">Rose</span>
               </label>
             </div>
@@ -347,7 +437,7 @@
             <div id="email-prefs" class="email-prefs"></div>
           </section>
 
-          <section class="settings-card">
+          <section class="settings-card" id="settings-password">
             <div class="settings-card-head">
               <h2 id="password-title">Password</h2>
               <p id="password-intro"></p>
@@ -370,7 +460,7 @@
             </form>
           </section>
 
-          <section class="settings-card">
+          <section class="settings-card" id="settings-security">
             <div class="settings-card-head">
               <h2>Security</h2>
               <p>How you sign in, and where.</p>
@@ -391,7 +481,7 @@
             </div>
           </section>
 
-          <section class="settings-card danger-zone">
+          <section class="settings-card danger-zone" id="settings-delete">
             <div class="settings-card-head">
               <h2>Delete account</h2>
               <p>This deletes your account and every project you own, for everyone in them. Projects others own stay, without you. This can't be undone.</p>
@@ -401,6 +491,7 @@
             </div>
           </section>
         </div>
+        </div>
       </div>
     </section>
 
@@ -409,7 +500,7 @@
       <header class="project-header">
         <span class="project-color" id="project-color"></span>
         <h1 id="project-title" contenteditable="true" spellcheck="false"></h1>
-        <button class="icon-btn fav-btn" id="project-fav" type="button" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false">☆</button>
+        <button class="icon-btn fav-btn" id="project-fav" type="button" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false"></button>
         <button class="status-btn" id="project-status" type="button" title="Project status"></button>
         <button class="member-stack" id="member-stack" type="button" title="Members"></button>
         <button class="btn btn-ghost" id="share-btn" type="button">
@@ -500,8 +591,8 @@
 
       <section class="task-area" id="list-view">
         <form id="new-task-form" class="new-task-form">
-          <input type="text" name="title" placeholder="+ Add task" maxlength="200" required>
-          <input type="date" name="due_date" title="Due date">
+          <input type="text" name="title" placeholder="+ Add task" maxlength="200" required aria-label="New task name">
+          <input type="date" name="due_date" title="Due date" aria-label="Due date">
           <button type="submit" class="btn btn-primary">Add</button>
         </form>
 
@@ -521,68 +612,84 @@
   <aside class="detail" id="detail" hidden>
     <div class="detail-top">
       <span class="detail-top-left">
-        <button class="btn btn-ghost" id="detail-complete">Mark complete</button>
-        <button class="btn btn-ghost" id="detail-undone" type="button" title="Open this task again">↺ Undone</button>
+        <button class="btn btn-sm detail-complete" id="detail-complete" type="button">Mark complete</button>
+        <button class="btn btn-ghost btn-sm" id="detail-undone" type="button" title="Open this task again">
+          <svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5L2.5 6 5 8.5"/><path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H6.5"/></svg>
+          <span class="btn-label">Undone</span>
+        </button>
       </span>
       <span class="detail-top-right">
-        <button class="btn btn-ghost like-btn" id="detail-like" type="button" aria-pressed="false" title="Like"><span class="heart" aria-hidden="true">♥</span><span id="detail-like-count"></span></button>
-        <button class="icon-btn" id="detail-close" title="Close">&times;</button>
+        <button class="icon-btn like-btn" id="detail-like" type="button" aria-pressed="false" title="Like"><svg class="heart" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.5S2.5 10.4 2.5 6.3A2.8 2.8 0 0 1 8 5a2.8 2.8 0 0 1 5.5 1.3c0 4.1-5.5 7.2-5.5 7.2z"/></svg><span id="detail-like-count"></span></button>
+        <button class="icon-btn detail-close" id="detail-close" type="button" title="Close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
       </span>
     </div>
     <a class="detail-project" id="detail-project" href="/app" hidden></a>
-    <textarea id="detail-title" class="detail-title" rows="1" maxlength="200"></textarea>
-    <label class="detail-field">Assignee
-      <span class="assignee-field">
-        <span id="assignee-avatar"></span>
-        <select id="detail-assignee">
-          <option value="">Unassigned</option>
-        </select>
-      </span>
-    </label>
-    <div class="detail-row">
-      <label class="detail-field">Start date <input type="date" id="detail-start"></label>
-      <label class="detail-field">Due date <input type="date" id="detail-due"></label>
-    </div>
-    <div class="detail-row">
-      <label class="detail-field">Priority
-        <select id="detail-priority">
+    <textarea id="detail-title" class="detail-title" rows="1" maxlength="200" aria-label="Task name"></textarea>
+
+    <!-- Properties: label on the left, value on the right (the same layout as custom fields) -->
+    <div class="detail-props">
+      <label class="prop">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5a4.5 4.5 0 0 1 9 0"/></svg>Assignee</span>
+        <span class="prop-value assignee-field">
+          <span id="assignee-avatar"></span>
+          <select id="detail-assignee">
+            <option value="">Unassigned</option>
+          </select>
+        </span>
+      </label>
+      <label class="prop">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>Due date</span>
+        <input class="prop-value" type="date" id="detail-due">
+      </label>
+      <label class="prop">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h7M7 5l3 3-3 3M13 3v10"/></svg>Start date</span>
+        <input class="prop-value" type="date" id="detail-start">
+      </label>
+      <label class="prop">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 13.5V3M3.5 3.5h8l-1.5 2.5 1.5 2.5h-8"/></svg>Priority</span>
+        <select class="prop-value" id="detail-priority">
           <option value="">None</option>
           <option value="low">Low</option>
           <option value="medium">Medium</option>
           <option value="high">High</option>
         </select>
       </label>
-      <label class="detail-field" id="detail-section-field">Section
-        <select id="detail-section"></select>
+      <label class="prop" id="detail-section-field">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="11" rx="1"/><rect x="9" y="2.5" width="4.5" height="7" rx="1"/></svg>Section</span>
+        <select class="prop-value" id="detail-section"></select>
       </label>
+      <label class="prop">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.5 6.5A4.5 4.5 0 0 0 4.2 4.8L3 6M3.5 9.5a4.5 4.5 0 0 0 8.3 1.7L13 10"/><path d="M3 3v3h3M13 13v-3h-3"/></svg>Repeat</span>
+        <select class="prop-value" id="detail-repeat">
+          <option value="">Does not repeat</option>
+          <option value="daily">Every day</option>
+          <option value="weekly">Every week</option>
+          <option value="monthly">Every month</option>
+        </select>
+      </label>
+      <div class="prop prop-top">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.6V3.5a1 1 0 0 1 1-1h5.1l5 5a1 1 0 0 1 0 1.4l-4.7 4.7a1 1 0 0 1-1.4 0z"/><circle cx="5.5" cy="5.5" r="1" class="fill"/></svg>Tags</span>
+        <div class="prop-value tag-box" id="detail-tags"></div>
+      </div>
+      <div class="prop prop-top">
+        <span class="prop-label"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="7" width="11" height="6.5" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg>Blocked by</span>
+        <div class="prop-value dep-box">
+          <ul class="dep-list" id="dep-list"></ul>
+          <select id="dep-add" aria-label="Add a task this one waits for"><option value="">+ Add a task this one waits for</option></select>
+          <p class="dep-blocking" id="dep-blocking"></p>
+        </div>
+      </div>
     </div>
-    <label class="detail-field">Repeat
-      <select id="detail-repeat">
-        <option value="">Does not repeat</option>
-        <option value="daily">Every day</option>
-        <option value="weekly">Every week</option>
-        <option value="monthly">Every month</option>
-      </select>
-    </label>
-    <div class="detail-field cf-detail" id="detail-fields-wrap" hidden>
-      <span class="cf-detail-head"><span>Fields</span> <button type="button" class="btn-link" id="detail-fields-edit">Customize</button></span>
+
+    <div class="detail-field detail-section cf-detail" id="detail-fields-wrap" hidden>
+      <span class="cf-detail-head"><span class="detail-h">Fields</span> <button type="button" class="btn-link" id="detail-fields-edit">Customize</button></span>
       <div class="cf-detail-list" id="detail-fields"></div>
     </div>
-    <div class="detail-field">
-      <span>Blocked by</span>
-      <ul class="dep-list" id="dep-list"></ul>
-      <select id="dep-add" aria-label="Add a task this one waits for"><option value="">+ Add a task this one waits for</option></select>
-      <p class="dep-blocking" id="dep-blocking"></p>
-    </div>
-    <div class="detail-field">
-      <span>Tags</span>
-      <div class="tag-box" id="detail-tags"></div>
-    </div>
-    <label class="detail-field detail-notes">Description
-      <textarea id="detail-notes" rows="6" placeholder="Add more detail to this task..."></textarea>
+    <label class="detail-field detail-section detail-notes"><span class="detail-h">Description</span>
+      <textarea id="detail-notes" rows="5" placeholder="Add more detail to this task..."></textarea>
     </label>
-    <div class="detail-field">
-      <span>Attachments <span class="subtask-progress" id="attachment-total"></span></span>
+    <div class="detail-field detail-section">
+      <span class="detail-h">Attachments <span class="subtask-progress" id="attachment-total"></span></span>
       <ul class="attachment-list" id="attachment-list"></ul>
       <label class="drop-zone">
         <input type="file" id="attachment-input" multiple>
@@ -591,16 +698,16 @@
         <span class="drop-hint">Max 50 MB</span>
       </label>
     </div>
-    <div class="detail-field">
-      <span>Subtasks <span class="subtask-progress" id="subtask-progress"></span></span>
+    <div class="detail-field detail-section">
+      <span class="detail-h">Subtasks <span class="subtask-progress" id="subtask-progress"></span></span>
       <ul class="subtask-list" id="subtask-list"></ul>
       <form id="new-subtask-form" class="new-subtask-form">
-        <input name="title" placeholder="+ Add subtask" maxlength="200" autocomplete="off">
+        <input name="title" placeholder="+ Add subtask" maxlength="200" autocomplete="off" aria-label="Add a subtask">
       </form>
     </div>
-    <div class="detail-field">
+    <div class="detail-field detail-section">
       <div class="activity-head">
-        <span><span id="activity-label">Activity</span> <span class="subtask-progress" id="comment-total" title="Comments"></span></span>
+        <span class="detail-h"><span id="activity-label">Activity</span> <span class="subtask-progress" id="comment-total" title="Comments"></span></span>
         <div class="activity-toggle" id="activity-toggle" role="group" aria-label="What to show">
           <button type="button" data-mode="comments">Comments only</button>
           <button type="button" data-mode="all">All activity</button>
@@ -615,8 +722,13 @@
         </div>
       </form>
     </div>
-    <button class="btn btn-ghost danger" id="detail-delete">Delete task</button>
+    <button class="btn btn-ghost btn-sm danger detail-delete" id="detail-delete" type="button">
+      <svg class="btn-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.1a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.1"/></svg>
+      <span class="btn-label">Delete task</span>
+    </button>
   </aside>
+  </div>
+  </div>
   </div>
 
   <!-- Ctrl+K search across all projects -->
@@ -624,7 +736,7 @@
     <div class="palette" role="dialog" aria-modal="true" aria-label="Search">
       <div class="palette-input">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
-        <input id="palette-input" type="text" placeholder="Search tasks and projects..." autocomplete="off"
+        <input id="palette-input" type="text" placeholder="Search tasks and projects..." autocomplete="off" aria-label="Search tasks and projects"
                role="combobox" aria-expanded="true" aria-controls="palette-results">
         <kbd>Esc</kbd>
       </div>

@@ -245,6 +245,7 @@ function buildSubtask(sub) {
 
   const title = make('input', 'subtask-title');
   title.value = sub.title;
+  title.setAttribute('aria-label', 'Subtask name');
   title.maxLength = 200;
   title.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') title.blur();

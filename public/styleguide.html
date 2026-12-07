@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Design system | Taskflow</title>
+  <link rel="icon" href="/img/favicon.png" type="image/png">
+  <meta name="theme-color" content="#111111">
+  <!-- Apply the saved theme before the first paint, so the page never flashes the wrong colors -->
+  <script>(function(){var M={midnight:"dark",forest:"dark",sand:"light",rose:"light"};var p="system";try{p=localStorage.getItem("theme")||"system"}catch(e){}var t=p==="system"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(M[p]||(p==="light"?"light":"dark"));var h=document.documentElement;h.dataset.theme=t;if(M[p])h.dataset.palette=p;else delete h.dataset.palette;})();</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/system.css">
+  <style>
+    /* Layout of this page only */
+    html[data-theme] body.sg { overflow: auto; height: auto; }
+    .sg-wrap { max-width: 1080px; margin: 0 auto; padding: var(--space-8) var(--space-6) var(--space-24); }
+    .sg-top { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-6); background: color-mix(in srgb, var(--bg) 92%, transparent); border-bottom: 1px solid var(--border); backdrop-filter: blur(8px); }
+    .sg-top .logo { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; color: var(--text); text-decoration: none; }
+    .sg-top .logo img { width: 22px; height: 22px; }
+    .sg-top .sg-spacer { flex: 1; }
+    .sg-section { padding: var(--space-10) 0; border-bottom: 1px solid var(--border); }
+    .sg-section > h2 { margin: 0 0 var(--space-1); }
+    .sg-section > p.t-body-sm { margin: 0 0 var(--space-6); color: var(--muted); max-width: 680px; }
+    .sg-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+    .sg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-4); }
+    .sg-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-6); align-items: start; }
+    .sg-label { display: block; margin-bottom: var(--space-2); }
+    .sg-swatch { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-2); }
+    .sg-swatch-color { height: 72px; border-bottom: 1px solid var(--border); }
+    .sg-swatch-info { padding: var(--space-3); display: grid; gap: 2px; }
+    .sg-check { font-size: var(--text-xs); font-weight: 600; }
+    .sg-pass { color: var(--success-text); }
+    .sg-fail { color: var(--danger-text); }
+    .sg-demo-surface { position: relative; padding: var(--space-6); border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-1); overflow: hidden; }
+    .sg-static { position: static !important; transform: none !important; animation: none !important; }
+    .sg-type > * { margin: 0 0 var(--space-3); }
+    .sg-toast-row { display: grid; gap: var(--space-3); justify-items: start; }
+    .sg-check-demo { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
+    .sg-tooltip-row .btn { margin-top: 32px; }
+    @media (max-width: 640px) { .sg-wrap { padding: var(--space-6) var(--space-4) var(--space-16); } .sg-top { padding: var(--space-3) var(--space-4); } }
+  </style>
+</head>
+<body class="sg">
+  <header class="sg-top">
+    <a class="logo" href="/"><img src="/img/logo.png" alt=""> Taskflow</a>
+    <span class="ds-badge is-dark">Design system v3</span>
+    <span class="sg-spacer"></span>
+    <label class="t-label" for="sg-theme">Theme</label>
+    <select class="select" id="sg-theme" style="width:auto;min-width:150px">
+      <option value="system">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+      <option value="midnight">Midnight</option>
+      <option value="forest">Forest</option>
+      <option value="sand">Sand</option>
+      <option value="rose">Rose</option>
+    </select>
+  </header>
+
+  <main class="sg-wrap">
+    <h1 class="t-display" style="margin:0 0 var(--space-3)">Taskflow design system</h1>
+    <p class="t-body" style="max-width:640px;color:var(--muted);margin:0">White, orange, lime and black. Every token and shared component lives in <code class="t-mono">/css/system.css</code>. Switch the theme at the top to check each one.</p>
+
+    <!-- Brand -->
+    <section class="sg-section" id="brand">
+      <h2 class="t-h2">Brand colors</h2>
+      <p class="t-body-sm">The four colors that define Taskflow. Red appears only for errors and destructive actions.</p>
+      <div class="sg-grid">
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:var(--brand-white)"></div><div class="sg-swatch-info"><strong class="t-h4">White</strong><span class="t-meta">#FFFFFF · backgrounds, surfaces</span></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:var(--brand-orange)"></div><div class="sg-swatch-info"><strong class="t-h4">Orange</strong><span class="t-meta">#F97316 · primary actions</span></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:var(--brand-lime)"></div><div class="sg-swatch-info"><strong class="t-h4">Lime</strong><span class="t-meta">#A3E635 · success, done, progress</span></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:var(--brand-black)"></div><div class="sg-swatch-info"><strong class="t-h4">Black</strong><span class="t-meta">#111111 · text, strong elements</span></div></div>
+      </div>
+    </section>
+
+    <!-- Token test -->
+    <section class="sg-section" id="tokens">
+      <h2 class="t-h2">Token contrast test</h2>
+      <p class="t-body-sm">Measured live from the current theme. Text needs 4.5:1, large text, borders and icons need 3:1.</p>
+      <table class="ds-table" id="sg-contrast">
+        <thead><tr><th>Pair</th><th>Sample</th><th class="num">Ratio</th><th class="num">Needs</th><th>Result</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- Typography -->
+    <section class="sg-section" id="type">
+      <h2 class="t-h2">Typography</h2>
+      <p class="t-body-sm">Inter for text, Inter Tight for big headings. Weights 400, 500 and 600.</p>
+      <div class="sg-type">
+        <p class="t-display">Work, organized.</p>
+        <p class="t-h1">Heading 1 · 24 / 600</p>
+        <p class="t-h2">Heading 2 · 20 / 600</p>
+        <p class="t-h3">Heading 3 · 17 / 600</p>
+        <p class="t-h4">Heading 4 · 15 / 600</p>
+        <p class="t-body">Body · 14 / 400. Taskflow keeps your projects, tasks and deadlines in one calm place.</p>
+        <p class="t-body-sm">Small body · 13 / 400. Used in lists, menus and dense tables.</p>
+        <p class="t-label">Label · 13 / 500</p>
+        <p class="t-meta">Metadata · 12 / 500 · Due 12 Dec · 3 comments</p>
+        <p class="t-overline">Overline · 11 / 600</p>
+      </div>
+    </section>
+
+    <!-- Buttons -->
+    <section class="sg-section" id="buttons">
+      <h2 class="t-h2">Buttons</h2>
+      <p class="t-body-sm">One primary (orange) action per area. Black for strong secondary actions. Ghost for quiet ones.</p>
+      <div class="sg-row">
+        <button class="btn btn-primary" type="button">Primary</button>
+        <button class="btn" type="button">Secondary</button>
+        <button class="btn btn-contrast" type="button">Contrast</button>
+        <button class="btn btn-ghost" type="button">Ghost</button>
+        <button class="btn btn-danger" type="button">Delete</button>
+        <button class="btn btn-ghost danger" type="button">Remove</button>
+        <button class="btn btn-link" type="button">Link button</button>
+      </div>
+      <div class="sg-row">
+        <button class="btn btn-primary btn-sm" type="button">Small</button>
+        <button class="btn btn-primary" type="button">Default</button>
+        <button class="btn btn-primary btn-lg" type="button">Large</button>
+        <button class="btn btn-primary" type="button" disabled>Disabled</button>
+        <button class="btn btn-primary is-loading" type="button">Saving</button>
+        <button class="btn is-loading" type="button">Loading</button>
+      </div>
+      <div class="sg-row">
+        <button class="icon-btn" type="button" aria-label="Settings" data-tooltip="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+        <button class="icon-btn" type="button" aria-label="More" data-tooltip="More"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+        <button class="create-btn" type="button" style="display:inline-flex;align-items:center"><span class="create-plus">+</span> Create</button>
+      </div>
+    </section>
+
+    <!-- Inputs -->
+    <section class="sg-section" id="inputs">
+      <h2 class="t-h2">Inputs and dropdowns</h2>
+      <p class="t-body-sm">36px fields with a 3:1 border. Orange ring on focus. 16px text on touch screens so phones do not zoom.</p>
+      <div class="sg-grid-2">
+        <div style="display:grid;gap:var(--space-4)">
+          <label class="field"><span class="field-label">Task name</span><input class="input" type="text" placeholder="Write the launch email"></label>
+          <label class="field"><span class="field-label">Assignee</span>
+            <select class="select"><option>Abdul Raheem</option><option>Unassigned</option></select>
+          </label>
+          <label class="field"><span class="field-label">Email</span><input class="input is-invalid" type="email" value="not-an-email"><span class="field-error">Enter a valid email address.</span></label>
+          <label class="field"><span class="field-label">Notes</span><textarea class="textarea" placeholder="Add details"></textarea><span class="field-hint">Markdown is not supported yet.</span></label>
+          <label class="field"><span class="field-label">Disabled</span><input class="input" type="text" value="Read only" disabled></label>
+        </div>
+        <div>
+          <span class="t-overline sg-label">Dropdown menu</span>
+          <div class="sg-demo-surface">
+            <div class="menu sg-static" role="menu" style="display:block;width:220px">
+              <button class="menu-item" type="button" role="menuitem" style="width:100%;display:flex;align-items:center;gap:8px;background:none;border:none;text-align:left">Rename</button>
+              <button class="menu-item" type="button" role="menuitem" style="width:100%;display:flex;align-items:center;gap:8px;background:none;border:none;text-align:left">Duplicate</button>
+              <button class="menu-item" type="button" role="menuitem" style="width:100%;display:flex;align-items:center;gap:8px;background:none;border:none;text-align:left">Move to section</button>
+              <div class="menu-sep"></div>
+              <button class="menu-item danger" type="button" role="menuitem" style="width:100%;display:flex;align-items:center;gap:8px;background:none;border:none;text-align:left">Delete task</button>
+            </div>
+          </div>
+          <span class="t-overline sg-label" style="margin-top:var(--space-6)">Checkboxes</span>
+          <div class="sg-row">
+            <label class="sg-check-demo"><input type="checkbox" checked> Email me</label>
+            <label class="sg-check-demo"><input type="radio" name="sg-r" checked> Instant</label>
+            <label class="sg-check-demo"><input type="radio" name="sg-r"> Daily digest</label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cards -->
+    <section class="sg-section" id="cards">
+      <h2 class="t-h2">Cards</h2>
+      <p class="t-body-sm">10px corners, a 1px border and a very soft shadow. No gradients.</p>
+      <div class="sg-grid">
+        <div class="ds-card"><span class="t-overline">Open tasks</span><p class="t-h1" style="margin:var(--space-2) 0 0">24</p><span class="t-meta">6 due this week</span></div>
+        <div class="ds-card is-interactive" tabindex="0"><div class="t-h4">Website launch</div><p class="t-body-sm" style="color:var(--muted);margin:var(--space-1) 0 var(--space-4)">12 of 18 tasks done</p><span class="ds-progress"><span style="width:66%"></span></span></div>
+        <div class="ds-card"><div class="sg-row" style="margin:0;justify-content:space-between"><span class="t-h4">Status</span><span class="ds-badge is-success ds-badge-dot">On track</span></div><p class="t-body-sm" style="color:var(--muted);margin:var(--space-2) 0 0">Updated 2 hours ago</p></div>
+      </div>
+      <span class="t-overline sg-label" style="margin-top:var(--space-6)">Board column and task cards (app classes)</span>
+      <div class="column" style="max-width:300px;padding:var(--space-2);border:1px solid var(--border)">
+        <div class="column-head" style="display:flex;align-items:center;gap:8px"><span class="column-dot" style="--c:var(--status-doing)"></span><span class="column-title">Doing</span><span class="column-count">2</span></div>
+        <div class="column-cards" style="display:grid">
+          <div class="card"><div class="card-title">Design landing page</div><div class="card-meta" style="display:flex"><span class="prio prio-high" style="padding:1px 8px;border:1px solid;border-radius:999px;font-size:11px">High</span></div></div>
+          <div class="card done"><div style="display:flex;gap:8px;align-items:center"><span class="check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span><span class="card-title">Set up the project</span></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Table -->
+    <section class="sg-section" id="tables">
+      <h2 class="t-h2">Tables</h2>
+      <p class="t-body-sm">Quiet uppercase headers, 1px row lines and a hover tint.</p>
+      <div class="ds-card" style="padding:0;overflow:auto">
+        <table class="ds-table">
+          <thead><tr><th>Project</th><th>Owner</th><th>Status</th><th>Progress</th><th class="num">Open</th></tr></thead>
+          <tbody>
+            <tr><td><strong style="color:var(--text)">Website launch</strong></td><td><span class="ds-avatar is-sm">AR</span> Abdul</td><td><span class="ds-badge is-success ds-badge-dot">On track</span></td><td style="min-width:120px"><span class="ds-progress"><span style="width:66%"></span></span></td><td class="num">6</td></tr>
+            <tr><td><strong style="color:var(--text)">School exams</strong></td><td><span class="ds-avatar is-sm">AR</span> Abdul</td><td><span class="ds-badge is-warning ds-badge-dot">At risk</span></td><td><span class="ds-progress"><span style="width:35%"></span></span></td><td class="num">11</td></tr>
+            <tr><td><strong style="color:var(--text)">Side projects</strong></td><td><span class="ds-avatar is-sm">AR</span> Abdul</td><td><span class="ds-badge is-danger ds-badge-dot">Off track</span></td><td><span class="ds-progress"><span style="width:12%"></span></span></td><td class="num">4</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Modal and drawer -->
+    <section class="sg-section" id="overlays">
+      <h2 class="t-h2">Modals and drawers</h2>
+      <p class="t-body-sm">Shown in place here. In the app they float over a dark scrim. Modals stop at the screen height and scroll.</p>
+      <div class="sg-grid-2">
+        <div class="sg-demo-surface" style="display:grid;place-items:center;min-height:300px;background:var(--scrim)">
+          <div class="modal sg-static" role="dialog" aria-labelledby="sg-modal-title" style="width:100%;max-width:420px">
+            <h3 id="sg-modal-title" style="margin:0 0 var(--space-2)">Delete this task?</h3>
+            <p style="margin:0 0 var(--space-5)">"Design landing page" and its 3 subtasks will be deleted. You can undo for a few seconds.</p>
+            <div style="display:flex;justify-content:flex-end;gap:var(--space-2)"><button class="btn btn-ghost" type="button">Cancel</button><button class="btn btn-danger" type="button">Delete task</button></div>
+          </div>
+        </div>
+        <div class="sg-demo-surface" style="min-height:300px;padding:0">
+          <aside class="ds-drawer sg-static" style="width:100%;height:300px;border-left:none;box-shadow:none">
+            <div class="sg-row" style="margin:0;justify-content:space-between"><span class="ds-badge">Website launch</span><button class="icon-btn" type="button" aria-label="Close">✕</button></div>
+            <div class="t-h2">Write the launch email</div>
+            <label class="field"><span class="field-label">Due date</span><input class="input" type="date" value="2026-12-12"></label>
+            <label class="field"><span class="field-label">Priority</span><select class="select"><option>Medium</option></select></label>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tabs -->
+    <section class="sg-section" id="tabs">
+      <h2 class="t-h2">Tabs and segmented controls</h2>
+      <p class="t-body-sm">Tabs switch views. Segmented controls switch a setting inside a view.</p>
+      <div class="ds-tabs" role="tablist" style="margin-bottom:var(--space-5)">
+        <button class="ds-tab" role="tab" aria-selected="true" type="button">List</button>
+        <button class="ds-tab" role="tab" aria-selected="false" type="button">Board</button>
+        <button class="ds-tab" role="tab" aria-selected="false" type="button">Calendar</button>
+        <button class="ds-tab" role="tab" aria-selected="false" type="button">Timeline</button>
+      </div>
+      <div class="seg"><button class="seg-btn active" type="button">Week</button><button class="seg-btn" type="button">Month</button><button class="seg-btn" type="button">Quarter</button></div>
+    </section>
+
+    <!-- Badges -->
+    <section class="sg-section" id="badges">
+      <h2 class="t-h2">Badges, status and priority</h2>
+      <p class="t-body-sm">Color carries meaning only: lime for good, orange for attention, red for problems.</p>
+      <div class="sg-row">
+        <span class="ds-badge">Neutral</span>
+        <span class="ds-badge is-accent">New</span>
+        <span class="ds-badge is-success ds-badge-dot">Done</span>
+        <span class="ds-badge is-warning ds-badge-dot">Due soon</span>
+        <span class="ds-badge is-danger ds-badge-dot">Overdue</span>
+        <span class="ds-badge is-dark">Pro</span>
+      </div>
+      <div class="sg-row">
+        <span class="st-chip st-on_track"><span class="st-dot"></span>On track</span>
+        <span class="st-chip st-at_risk"><span class="st-dot"></span>At risk</span>
+        <span class="st-chip st-off_track"><span class="st-dot"></span>Off track</span>
+        <span class="st-chip st-on_hold"><span class="st-dot"></span>On hold</span>
+        <span class="st-chip st-complete"><span class="st-dot"></span>Complete</span>
+      </div>
+      <div class="sg-row">
+        <span class="prio-high" style="padding:2px 10px;border:1px solid;border-radius:999px;font-size:12px;font-weight:500">High</span>
+        <span class="prio-medium" style="padding:2px 10px;border:1px solid;border-radius:999px;font-size:12px;font-weight:500">Medium</span>
+        <span class="prio-low" style="padding:2px 10px;border:1px solid;border-radius:999px;font-size:12px;font-weight:500">Low</span>
+      </div>
+    </section>
+
+    <!-- Tooltips and avatars -->
+    <section class="sg-section" id="tooltips">
+      <h2 class="t-h2">Tooltips and avatars</h2>
+      <p class="t-body-sm">Hover or tab to the buttons. Tooltips appear after a short delay.</p>
+      <div class="sg-row sg-tooltip-row">
+        <button class="btn" type="button" data-tooltip="Saved to your account">Hover me</button>
+        <button class="btn btn-ghost" type="button" data-tooltip="Ctrl + K">Search</button>
+        <button class="btn btn-ghost" type="button" data-tooltip="Shows below" data-tooltip-pos="bottom">Below</button>
+      </div>
+      <div class="sg-row">
+        <span class="ds-avatar is-sm">AR</span>
+        <span class="ds-avatar">AR</span>
+        <span class="ds-avatar is-lg">AR</span>
+        <span class="ds-avatar-stack"><span class="ds-avatar" style="background:var(--brand-orange)">SA</span><span class="ds-avatar" style="background:var(--brand-lime)">HI</span><span class="ds-avatar" style="background:var(--brand-black);color:#fff">UM</span><span class="ds-avatar">+2</span></span>
+      </div>
+    </section>
+
+    <!-- Progress -->
+    <section class="sg-section" id="progress">
+      <h2 class="t-h2">Progress</h2>
+      <p class="t-body-sm">Always lime, on a neutral track.</p>
+      <div style="display:grid;gap:var(--space-4);max-width:420px">
+        <div><div class="sg-row" style="margin-bottom:6px;justify-content:space-between"><span class="t-label">Website launch</span><span class="t-meta">66%</span></div><span class="ds-progress"><span style="width:66%"></span></span></div>
+        <div><div class="sg-row" style="margin-bottom:6px;justify-content:space-between"><span class="t-label">Large</span><span class="t-meta">100%</span></div><span class="ds-progress is-lg"><span style="width:100%"></span></span></div>
+        <div><span class="t-label sg-label">App class (.progress)</span><span class="progress" style="display:block;height:6px"><span style="width:40%;--fill:#60a5fa"></span></span></div>
+      </div>
+      <div class="sg-row" style="margin-top:var(--space-5)">
+        <span class="sg-check-demo"><span class="check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span> Open task</span>
+        <span class="sg-check-demo task-row done" style="display:flex;border-bottom:1px solid var(--border)"><span class="check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span> Completed task</span>
+      </div>
+    </section>
+
+    <!-- Toasts -->
+    <section class="sg-section" id="toasts">
+      <h2 class="t-h2">Toast notifications</h2>
+      <p class="t-body-sm">Black on light themes so they stand out. Lime dot for success, red for errors.</p>
+      <div class="sg-toast-row">
+        <div class="toast sg-static" role="status"><span class="toast-dot"></span><span>Task completed</span><button class="toast-action" type="button" style="background:none;border:none;cursor:pointer">Undo</button></div>
+        <div class="toast error sg-static" role="alert"><span class="toast-dot"></span><span>Could not save. Check your connection.</span></div>
+      </div>
+    </section>
+
+    <!-- Empty and loading -->
+    <section class="sg-section" id="states">
+      <h2 class="t-h2">Empty and loading states</h2>
+      <p class="t-body-sm">Every list needs both. Skeletons hold the layout while data loads.</p>
+      <div class="sg-grid-2">
+        <div class="ds-card" style="padding:0">
+          <div class="ds-empty">
+            <div class="ds-empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></div>
+            <h3>No tasks yet</h3>
+            <p>Add your first task to get this project moving. You can also import from a template.</p>
+            <button class="btn btn-primary" type="button">Add task</button>
+          </div>
+        </div>
+        <div class="ds-card">
+          <div class="ds-skeleton is-title"></div>
+          <div style="display:flex;gap:var(--space-3);align-items:center;margin:var(--space-3) 0"><span class="ds-skeleton is-avatar"></span><div style="flex:1"><span class="ds-skeleton is-text" style="width:70%"></span><span class="ds-skeleton is-text" style="width:45%"></span></div></div>
+          <span class="ds-skeleton is-row"></span>
+          <span class="ds-skeleton is-row"></span>
+          <div class="ds-loading"><span class="ds-spinner"></span> Loading tasks</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/js/theme.js"></script>
+  <script>
+    // Theme switcher for this page
+    const sgTheme = document.getElementById('sg-theme');
+    sgTheme.value = themePreference();
+    sgTheme.addEventListener('change', () => setThemePreference(sgTheme.value));
+    document.addEventListener('themechange', () => setTimeout(runContrast, 50));
+
+    // Contrast test: reads the live tokens and measures WCAG contrast
+    const PAIRS = [
+      ['--text', '--bg', 4.5, 'Text on background'],
+      ['--text-2', '--surface-2', 4.5, 'Secondary text on card'],
+      ['--muted', '--bg', 4.5, 'Muted text on background'],
+      ['--faint', '--surface-1', 4.5, 'Faint text on sidebar'],
+      ['--on-accent', '--accent', 4.5, 'Primary button text'],
+      ['--accent-text', '--surface-2', 4.5, 'Orange text on card'],
+      ['--success-text', '--surface-2', 4.5, 'Success text on card'],
+      ['--on-success', '--success', 4.5, 'Check mark on lime'],
+      ['--danger-text', '--surface-2', 4.5, 'Error text on card'],
+      ['--on-danger', '--danger-solid', 4.5, 'Danger button text'],
+      ['--tooltip-text', '--tooltip-bg', 4.5, 'Tooltip text'],
+      ['--border-input', '--surface-2', 3, 'Input border on card'],
+      ['--focus', '--bg', 3, 'Focus ring on background'],
+    ];
+    function resolve(name) {
+      const probe = document.createElement('span');
+      probe.style.color = `var(${name})`;
+      document.body.append(probe);
+      const value = getComputedStyle(probe).color;
+      probe.remove();
+      return value;
+    }
+    function toRgba(value) {
+      let m = value.match(/rgba?\(([^)]+)\)/);
+      if (m) {
+        const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+        return [p[0], p[1], p[2], p[3] ?? 1];
+      }
+      m = value.match(/color\(srgb ([^)]+)\)/);
+      if (m) {
+        const p = m[1].split(/[ /]+/).filter(Boolean).map(Number);
+        return [p[0] * 255, p[1] * 255, p[2] * 255, p[3] ?? 1];
+      }
+      return null;
+    }
+    function blend(fg, bg) {
+      const a = fg[3];
+      return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+    }
+    function lum(c) {
+      const [r, g, b] = c.slice(0, 3).map((v) => {
+        v /= 255;
+        return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+      });
+      return .2126 * r + .7152 * g + .0722 * b;
+    }
+    function ratio(a, b) {
+      const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (l1 + .05) / (l2 + .05);
+    }
+    function runContrast() {
+      const body = document.querySelector('#sg-contrast tbody');
+      const page = toRgba(resolve('--bg'));
+      body.replaceChildren();
+      for (const [fgName, bgName, need, label] of PAIRS) {
+        const bg = blend(toRgba(resolve(bgName)), page);
+        const fg = blend(toRgba(resolve(fgName)), bg);
+        const r = ratio(fg, bg);
+        const tr = document.createElement('tr');
+        const pass = r >= need;
+        const sample = document.createElement('td');
+        const chip = document.createElement('span');
+        chip.textContent = 'Aa Sample';
+        chip.style.cssText = `display:inline-block;padding:2px 8px;border-radius:6px;font-weight:600;color:var(${fgName});background:var(${bgName});box-shadow:inset 0 0 0 1px var(--border)`;
+        sample.append(chip);
+        const cells = [`${label} (${fgName} on ${bgName})`, null, r.toFixed(2), `${need}:1`, pass ? 'Pass' : 'Fail'];
+        cells.forEach((text, i) => {
+          if (i === 1) { tr.append(sample); return; }
+          const td = document.createElement('td');
+          td.textContent = text;
+          if (i === 2 || i === 3) td.className = 'num';
+          if (i === 4) td.className = `sg-check ${pass ? 'sg-pass' : 'sg-fail'}`;
+          tr.append(td);
+        });
+        body.append(tr);
+      }
+    }
+    runContrast();
+  </script>
+</body>
+</html>

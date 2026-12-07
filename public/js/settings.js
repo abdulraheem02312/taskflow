@@ -150,7 +150,13 @@ passwordForm.addEventListener('submit', async (e) => {
     repeat.focus();
     return;
   }
-  const result = await api('/api/me/password', { method: 'POST', body: { current: current.value, password: password.value } });
+  let result;
+  try {
+    result = await api('/api/me/password', { method: 'POST', body: { current: current.value, password: password.value } });
+  } catch (err) {
+    error.textContent = err.message; // shown under the form too, next to the fields it is about
+    return;
+  }
   const wasSet = state.user.has_password === false;
   state.user.has_password = true;
   passwordForm.reset();
@@ -271,3 +277,45 @@ document.getElementById('project-settings-btn').addEventListener('click', () => 
     deleteCurrentProject();
   });
 });
+
+// ---------- Section menu (scrolls to a card; the card in view is highlighted) ----------
+
+{
+  const nav = document.getElementById('settings-nav');
+  const scroller = nav.closest('.page-body');
+  const buttons = [...nav.querySelectorAll('button')];
+  const mark = (id) => {
+    for (const b of buttons) {
+      const on = b.dataset.target === id;
+      b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    }
+  };
+  let clickedUntil = 0; // while a smooth scroll runs, keep the clicked item marked
+  for (const b of buttons) {
+    b.addEventListener('click', () => {
+      const card = document.getElementById(b.dataset.target);
+      if (!card) return;
+      clickedUntil = Date.now() + 800;
+      mark(b.dataset.target);
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    });
+  }
+  // The highlighted item is the last card whose top has passed a line near the top
+  const sync = () => {
+    if (Date.now() < clickedUntil) return;
+    const line = scroller.getBoundingClientRect().top + 120;
+    let current = buttons[0].dataset.target;
+    for (const b of buttons) {
+      const card = document.getElementById(b.dataset.target);
+      if (card && !card.hidden && card.getBoundingClientRect().top <= line) current = b.dataset.target;
+    }
+    // At the very bottom the last card counts, even if it is short
+    if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4) current = buttons[buttons.length - 1].dataset.target;
+    mark(current);
+  };
+  scroller.addEventListener('scroll', sync, { passive: true });
+  mark(buttons[0].dataset.target);
+}

@@ -7,14 +7,91 @@
 // isOverdue, extraBadges, refreshCounts and openNewTaskDialog (only inside functions).
 
 const MT_COLUMNS = [
-  { id: 'todo', title: 'To do', hint: 'Not started yet', color: '#9ca3af' },
-  { id: 'doing', title: 'Doing', hint: 'What you are working on now', color: '#fbbf24' },
-  { id: 'done', title: 'Done', hint: 'Finished in the last 14 days', color: '#4ade80' },
+  { id: 'todo', title: 'To do', hint: 'Not started yet', color: 'var(--status-todo)' },
+  { id: 'doing', title: 'Doing', hint: 'What you are working on now', color: 'var(--status-doing)' },
+  { id: 'done', title: 'Done', hint: 'Finished in the last 14 days', color: 'var(--status-done)' },
 ];
 
 let mtView = 'list';
 try { if (localStorage.getItem('mytasks-view') === 'board') mtView = 'board'; } catch {}
 const mtCollapsed = new Set();
+
+// Toolbar: filter by project, due date and priority, and pick the sort order.
+// Filters only change what is shown; nothing is saved on the server.
+const mtFilters = { project: '', due: '', priority: '' };
+let mtSort = 'due';
+try { if (['due', 'priority', 'project', 'title'].includes(localStorage.getItem('mytasks-sort'))) mtSort = localStorage.getItem('mytasks-sort'); } catch {}
+const MT_PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
+
+function mtFiltersActive() {
+  return Object.values(mtFilters).some((v) => v !== '');
+}
+
+function mtMatches(task) {
+  if (mtFilters.project && String(task.project_id) !== mtFilters.project) return false;
+  if (mtFilters.priority && (task.priority || 'none') !== mtFilters.priority) return false;
+  if (mtFilters.due) {
+    const today = dateKey(new Date());
+    const week = dateKey(new Date(Date.now() + 7 * 86400000));
+    const due = task.due_date;
+    if (mtFilters.due === 'none') return !due;
+    if (!due) return false;
+    if (mtFilters.due === 'overdue') return due < today && !task.completed;
+    if (mtFilters.due === 'today') return due === today;
+    if (mtFilters.due === 'week') return due >= today && due <= week;
+  }
+  return true;
+}
+
+function mtSorter(a, b) {
+  if (mtSort === 'priority') {
+    const d = (MT_PRIORITY_RANK[a.priority] ?? 3) - (MT_PRIORITY_RANK[b.priority] ?? 3);
+    if (d) return d;
+  } else if (mtSort === 'project') {
+    const d = (projectOf(a)?.name || '').localeCompare(projectOf(b)?.name || '');
+    if (d) return d;
+  } else if (mtSort === 'title') {
+    return a.title.localeCompare(b.title);
+  }
+  return byDue(a, b);
+}
+
+function renderMyToolbar() {
+  const select = $('mt-filter-project');
+  const mine = state.tasks.filter(isMine);
+  const ids = new Set(mine.map((t) => t.project_id));
+  const projects = state.projects.filter((p) => ids.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+  if (mtFilters.project && !ids.has(Number(mtFilters.project))) mtFilters.project = '';
+  select.replaceChildren(new Option('All projects', ''), ...projects.map((p) => new Option(p.name, String(p.id))));
+  select.value = mtFilters.project;
+  $('mt-filter-due').value = mtFilters.due;
+  $('mt-filter-priority').value = mtFilters.priority;
+  $('mt-sort').value = mtSort;
+  for (const [id, key] of [['mt-filter-project', 'project'], ['mt-filter-due', 'due'], ['mt-filter-priority', 'priority']]) {
+    $(id).classList.toggle('on', mtFilters[key] !== '');
+  }
+  $('mt-sort').classList.toggle('on', mtSort !== 'due');
+  $('mt-filter-clear').hidden = !mtFiltersActive();
+  const shown = mine.filter(mtMatches).length;
+  $('mt-filter-count').textContent = mtFiltersActive() ? `${shown} of ${mine.length} tasks` : '';
+  $('mt-toolbar').hidden = !mine.length;
+}
+
+for (const [id, key] of [['mt-filter-project', 'project'], ['mt-filter-due', 'due'], ['mt-filter-priority', 'priority']]) {
+  document.getElementById(id).addEventListener('change', (e) => {
+    mtFilters[key] = e.target.value;
+    renderMyTasks();
+  });
+}
+document.getElementById('mt-sort').addEventListener('change', (e) => {
+  mtSort = e.target.value;
+  try { localStorage.setItem('mytasks-sort', mtSort); } catch {}
+  renderMyTasks();
+});
+document.getElementById('mt-filter-clear').addEventListener('click', () => {
+  mtFilters.project = mtFilters.due = mtFilters.priority = '';
+  renderMyTasks();
+});
 
 function mtColumnOf(task) {
   if (task.completed) return 'done';
@@ -22,12 +99,15 @@ function mtColumnOf(task) {
 }
 
 function myTaskGroups() {
-  const mine = state.tasks.filter(isMine);
+  return groupMyTasks(state.tasks.filter(isMine));
+}
+
+function groupMyTasks(mine) {
   const twoWeeksAgo = Date.now() - 14 * 86400000;
   return {
-    todo: mine.filter((t) => mtColumnOf(t) === 'todo').sort(byDue),
-    doing: mine.filter((t) => mtColumnOf(t) === 'doing').sort(byDue),
-    done: mine.filter((t) => t.completed && (!t.completed_at || Date.parse(t.completed_at) >= twoWeeksAgo)).sort(byCompleted),
+    todo: mine.filter((t) => mtColumnOf(t) === 'todo').sort(mtSorter),
+    doing: mine.filter((t) => mtColumnOf(t) === 'doing').sort(mtSorter),
+    done: mine.filter((t) => t.completed && (!t.completed_at || Date.parse(t.completed_at) >= twoWeeksAgo)).sort(mtSort === 'due' ? byCompleted : mtSorter),
   };
 }
 
@@ -55,6 +135,7 @@ function renderMyTasks() {
   const overdue = [...groups.todo, ...groups.doing].filter((t) => t.due_date && t.due_date < today).length;
   $('mytasks-sub').textContent = `${groups.todo.length} to do · ${groups.doing.length} doing · ${groups.done.length} done lately`
     + (overdue ? ` · ${overdue} overdue` : '');
+  renderMyToolbar();
   for (const btn of document.querySelectorAll('#mt-views .seg-btn')) {
     btn.classList.toggle('active', btn.dataset.view === mtView);
     btn.setAttribute('aria-pressed', String(btn.dataset.view === mtView));
@@ -72,7 +153,19 @@ function renderMyTasks() {
     body.replaceChildren(empty);
     return;
   }
-  body.replaceChildren(mtView === 'board' ? buildMyBoard(groups) : buildMyList(groups));
+  // The header counts above stay for all your tasks; the list below follows the filters
+  const shown = mtFiltersActive() ? groupMyTasks(state.tasks.filter(isMine).filter(mtMatches)) : groups;
+  if (mtFiltersActive() && !shown.todo.length && !shown.doing.length && !shown.done.length) {
+    const empty = make('div', 'page-empty');
+    const clear = make('button', 'btn btn-ghost', 'Clear filters');
+    clear.type = 'button';
+    clear.addEventListener('click', () => $('mt-filter-clear').click());
+    empty.append(make('div', 'page-empty-icon', '⌕'), make('h2', '', 'No tasks match these filters'),
+      make('p', '', 'Try another project, due date or priority.'), clear);
+    body.replaceChildren(empty);
+    return;
+  }
+  body.replaceChildren(mtView === 'board' ? buildMyBoard(shown) : buildMyList(shown));
   body.scrollTop = scroll;
 }
 
@@ -119,7 +212,7 @@ function buildMyRow(task, column) {
   const li = make('li', 'mt-row' + (task.completed ? ' done' : '') + (task.id === state.openTaskId ? ' selected' : ''));
   const name = make('span', 'mt-name');
   name.append(make('span', 'mt-title', task.title), ...extraBadges(task));
-  const due = make('span', 'mt-due' + (isOverdue(task) ? ' overdue' : ''), formatDue(task.due_date));
+  const due = make('span', 'mt-due' + (isOverdue(task) ? ' overdue' : !task.completed && task.due_date === dateKey(new Date()) ? ' today' : ''), formatDue(task.due_date));
   const prio = make('span', 'mt-prio');
   const badge = priorityBadge(task);
   if (badge) prio.append(badge);

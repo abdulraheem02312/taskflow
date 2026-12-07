@@ -118,6 +118,25 @@ document.addEventListener('keydown', (e) => {
 // A glass dialog with a title and close button. Escape (only when it is on top),
 // a click outside, or close() shut it, and focus goes back where it was.
 // Returns { modal, body, close } so the caller can fill in the body.
+// Favorite star, outlined; buttons with the "on" class fill it (CSS)
+const STAR_ICON = '<svg class="star-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.75 3.6 3.95.55-2.86 2.77.68 3.93L8 11.2l-3.52 1.85.68-3.93L2.3 6.35l3.95-.55z"/></svg>';
+
+// Call on a Tab keydown while a dialog is open: Tab and Shift+Tab wrap around inside
+// box instead of reaching the page behind. A dropdown menu opened from the dialog
+// keeps its own keyboard handling.
+function keepTabInside(e, box) {
+  const active = document.activeElement;
+  if (active?.closest('.menu, .tag-picker')) return;
+  const items = [...box.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => !el.disabled && el.getClientRects().length);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const inside = box.contains(active);
+  if (e.shiftKey && (active === first || !inside)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (active === last || !inside)) { e.preventDefault(); first.focus(); }
+}
+
 function openModal({ title, className = '' }) {
   const opener = document.activeElement;
   const backdrop = document.createElement('div');
@@ -137,6 +156,7 @@ function openModal({ title, className = '' }) {
   closeBtn.type = 'button';
   closeBtn.className = 'icon-btn';
   closeBtn.title = 'Close';
+  closeBtn.setAttribute('aria-label', 'Close');
   closeBtn.textContent = '×';
   head.append(heading, closeBtn);
 
@@ -151,9 +171,10 @@ function openModal({ title, className = '' }) {
     opener?.focus?.();
   }
   function onKey(e) {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' && e.key !== 'Tab') return;
     const open = document.querySelectorAll('.modal-backdrop');
     if (open[open.length - 1] !== backdrop) return; // a dialog on top of this one handles it
+    if (e.key === 'Tab') return keepTabInside(e, modal);
     e.preventDefault();
     e.stopPropagation();
     close();
