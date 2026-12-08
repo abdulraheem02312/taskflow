@@ -2426,3 +2426,12 @@ html[data-theme] :is(.viz-toggle, .add-tag-btn, #home-page .widget-link, #home-p
   align-items: center;
   min-height: 24px;
 }
+
+/* ---------- Logo v3 (brand/logo.svg: three tasks flowing on a black tile) ---------- */
+/* The old cyan glow and the 14 degree turn were made for the old blue three-piece loop.
+   The new mark only lifts a little on hover, and stays still with reduced motion. */
+html[data-theme] .logo-mark { filter: none; transition: transform .2s var(--ease-out); }
+html[data-theme] .logo:hover .logo-mark { transform: translateY(-1px) scale(1.04); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme] .logo:hover .logo-mark { transform: none; }
+}

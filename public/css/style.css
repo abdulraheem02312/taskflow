@@ -235,7 +235,7 @@ select option { background: var(--solid); color: var(--text); }
   color: var(--text);
   text-decoration: none;
 }
-/* Brand mark (brand/logo-original.webp, made transparent by brand/make-logo.mjs) */
+/* Brand mark: now brand/logo.svg (logo v3, styled in system.css). The old brand/logo-original.webp and brand/make-logo.mjs are kept for history. */
 .logo-mark {
   display: block;
   width: 26px;
