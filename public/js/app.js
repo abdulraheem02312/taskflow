@@ -123,7 +123,8 @@ function renderProjects() {
   }
   $('topbar-inbox').classList.toggle('active', state.page === 'inbox');
   // My Tasks count: open tasks assigned to you, or unassigned in your personal projects
-  const open = state.projects.reduce((sum, p) => sum + (p.my_open || 0), 0);
+  // (archived projects left out, the same as on the My Tasks page)
+  const open = state.projects.filter((p) => !p.archived).reduce((sum, p) => sum + (p.my_open || 0), 0);
   $('my-tasks-count').textContent = open || '';
 }
 

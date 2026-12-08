@@ -1566,9 +1566,11 @@ const TASK_WITH_PROJECT = `
   WHERE 1 = 1
 `;
 
-// Every task in every project of this user (Home and My Tasks)
+// Every task in every active project of this user (Home, My Tasks and Reporting).
+// Archived projects are left out: archiving puts a project away, so its tasks should
+// not keep showing up as due or overdue. Search still finds them.
 app.get('/api/my-tasks', requireUser, async (req, res) => {
-  const tasks = (await db.prepare(`${TASK_WITH_PROJECT} ORDER BY t.completed, t.due_date IS NULL, t.due_date, t.id`)
+  const tasks = (await db.prepare(`${TASK_WITH_PROJECT} AND p.archived = 0 ORDER BY t.completed, t.due_date IS NULL, t.due_date, t.id`)
     .all(req.user.id)).map(parseTask);
   res.json(tasks);
 });

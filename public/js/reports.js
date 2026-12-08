@@ -160,7 +160,9 @@ function renderReporting() {
   }
   const body = $('reporting-body');
   const tasks = state.tasks;
-  $('reporting-sub').textContent = `Across ${plural(state.projects.length, 'project')} you are in`;
+  // Archived projects are left out, the same as their tasks (/api/my-tasks)
+  const projects = state.projects.filter((p) => !p.archived);
+  $('reporting-sub').textContent = `Across ${plural(projects.length, 'project')} you are in`;
   if (!tasks.length) {
     const empty = make('div', 'page-empty');
     empty.append(make('div', 'page-empty-icon', '▤'), make('h2', '', 'Nothing to report yet'),
@@ -183,7 +185,7 @@ function renderReporting() {
     { label: `Completed, ${range}`, value: doneInRange.length, kind: 'done' },
     { label: 'Incomplete tasks', value: open.length, kind: 'open' },
     { label: 'Overdue tasks', value: overdue.length, kind: 'alert' },
-    { label: 'Projects with open work', value: state.projects.filter((p) => p.open_tasks).length, kind: 'total' },
+    { label: 'Projects with open work', value: projects.filter((p) => p.open_tasks).length, kind: 'total' },
   ]);
 
   const grid = make('div', 'viz-cards');
@@ -203,7 +205,7 @@ function renderReporting() {
   grid.append(chartCard('Tasks by status', `All ${plural(tasks.length, 'task')} in your projects`, stackedBar(segments),
     tableOf(['Status', 'Tasks'], segments)));
 
-  const byProject = state.projects
+  const byProject = projects
     .map((p) => ({ label: p.name, value: open.filter((t) => t.project_id === p.id).length, dot: p.color }))
     .sort((a, b) => b.value - a.value);
   grid.append(chartCard('Incomplete tasks by project', 'Where the open work is',
@@ -218,7 +220,7 @@ function renderReporting() {
     barList(priorities, { empty: 'No open tasks anywhere.' }), tableOf(['Priority', 'Incomplete tasks'], priorities)));
 
   // Project health: a table is the right form for several numbers per project
-  const health = state.projects.map((p) => {
+  const health = projects.map((p) => {
     const mine = tasks.filter((t) => t.project_id === p.id);
     const done = mine.filter((t) => t.completed).length;
     return [p.name, mine.length - done, mine.filter((t) => !t.completed && t.due_date && t.due_date < todayKey).length,
