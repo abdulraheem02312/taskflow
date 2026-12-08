@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { OAuth2Client } from 'google-auth-library';
 import db, { transaction, TODAY } from './db.js';
@@ -14,6 +15,20 @@ import { storageReady, ensureBucket, putObject, getObject, listObjects, removeOb
 const app = express();
 app.disable('x-powered-by'); // don't advertise the server framework
 const PORT = process.env.PORT || 3000;
+
+// Vercel (VERCEL=1) runs this file as a function that wakes up per request, so a stream
+// that stays open (live updates) would keep it running and use up the free plan.
+// There the app refreshes when you come back to the tab instead (public/js/live.js).
+const ON_VERCEL = !!process.env.VERCEL;
+
+// The HTML pages this server sends itself. Written as new URL(..., import.meta.url) so
+// Vercel packs these files with the function (it does not see paths built at run time).
+const PAGES = {
+  index: fileURLToPath(new URL('./public/index.html', import.meta.url)),
+  app: fileURLToPath(new URL('./public/app.html', import.meta.url)),
+  form: fileURLToPath(new URL('./public/form.html', import.meta.url)),
+  notFound: fileURLToPath(new URL('./public/404.html', import.meta.url)),
+};
 
 // Set in the .env file. Empty means the "Continue with Google" button stays hidden.
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
@@ -118,6 +133,7 @@ function liveProject(req, projectId, type, extra = {}) {
 }
 
 app.get('/api/events', requireUser, (req, res) => {
+  if (ON_VERCEL) return res.status(204).end(); // see ON_VERCEL above
   res.set({
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
@@ -162,7 +178,7 @@ app.use((req, res, next) => {
 // ---------- Pages ----------
 
 // Public website home page (Features is served from public/ as /features)
-app.get('/', (req, res) => res.sendFile('index.html', { root: 'public' }));
+app.get('/', (req, res) => res.sendFile(PAGES.index));
 app.get('/index', (req, res) => res.redirect(301, '/'));
 // Browsers ask for /favicon.ico on their own; point them to the real icon
 app.get('/favicon.ico', (req, res) => res.redirect(301, '/img/favicon.png'));
@@ -171,11 +187,11 @@ app.get('/favicon.ico', (req, res) => res.redirect(301, '/img/favicon.png'));
 // and the browser-side router shows the right screen
 app.get('/app{/*rest}', async (req, res) => {
   if (!(await currentUser(req))) return res.redirect('/login');
-  res.sendFile('app.html', { root: 'public' });
+  res.sendFile(PAGES.app);
 });
 
 // Public project forms: /form/<token> (anyone with the link, no login)
-app.get('/form/:token', (req, res) => res.sendFile('form.html', { root: 'public' }));
+app.get('/form/:token', (req, res) => res.sendFile(PAGES.form));
 
 app.get(['/login', '/signup'], async (req, res, next) => {
   if (await currentUser(req)) return res.redirect('/app');
@@ -243,7 +259,8 @@ app.post('/api/login', async (req, res) => {
 
 // Tells the login page whether Google sign-in is set up (the Client ID is public, not a secret)
 app.get('/api/config', (req, res) => {
-  res.json({ googleClientId: GOOGLE_CLIENT_ID });
+  // live: false on Vercel, where the app refreshes on tab focus instead of keeping a stream open
+  res.json({ googleClientId: GOOGLE_CLIENT_ID, live: !ON_VERCEL });
 });
 
 // "Continue with Google": the browser sends the ID token Google gave it.
@@ -2631,7 +2648,7 @@ startDigestScheduler();
 // ---------- Not found ----------
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-app.use((req, res) => res.status(404).sendFile('404.html', { root: 'public' }));
+app.use((req, res) => res.status(404).sendFile(PAGES.notFound));
 
 // ---------- Errors ----------
 // Without this, Express answers errors with its own page, which shows the stack trace
@@ -2654,3 +2671,6 @@ const server = app.listen(PORT, () => console.log(`Taskflow running at http://lo
 // Node cuts off any request after 5 minutes by default, which would stop big uploads halfway.
 // Headers still have to arrive within 60 seconds (headersTimeout), so slow-header attacks stay blocked.
 server.requestTimeout = 0;
+
+// Vercel looks for the Express app as the default export
+export default app;

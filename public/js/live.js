@@ -298,4 +298,12 @@ async function liveProjectChanged() {
   }
 }
 
-if (typeof EventSource !== 'undefined') connectLive();
+// Live updates, unless the server says they are off (on Vercel, see ON_VERCEL in server.js).
+// Without them, coming back to the tab catches up on what changed meanwhile.
+fetch('/api/config')
+  .then((r) => r.json())
+  .catch(() => ({}))
+  .then((config) => {
+    if (config.live !== false && typeof EventSource !== 'undefined') return connectLive();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) liveResync(); });
+  });

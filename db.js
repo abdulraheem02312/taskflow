@@ -99,8 +99,24 @@ export function outsideTransaction(fn) {
   return txClient.exit(fn);
 }
 
-// Create or update the tables (safe to run every start)
-await pool.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+// Create or update the tables (safe to run every start). Two servers starting at the
+// same moment (two Vercel instances waking up together) would both replace the same
+// functions and Postgres stops one with "tuple concurrently updated", so a lock makes
+// the second one wait until the first is done.
+{
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(424242)');
+    await client.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
 
 const db = { prepare, transaction, pool };
 export default db;
