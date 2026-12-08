@@ -13,7 +13,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "22"
+        value: "26" # the version Taskflow is built and tested on
       - key: DATABASE_URL
         sync: false
       - key: APP_URL
