@@ -8,11 +8,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
 
-const url = process.env.DATABASE_URL || '';
+let url = process.env.DATABASE_URL || '';
 if (!url || url.includes('[YOUR-PASSWORD]')) {
   console.error('DATABASE_URL in .env is missing or still has [YOUR-PASSWORD] in it. Put your Supabase database password there.');
   process.exit(1);
 }
+
+// On Vercel every instance is its own small server, and many can run at once. Supabase's
+// session pooler (port 5432) allows only 15 connections in total, so those instances ran out
+// of them. Its transaction pooler (port 6543) shares connections between many clients, so
+// Vercel uses that one, with a small pool that lets idle connections go quickly.
+const ON_VERCEL = !!process.env.VERCEL;
+if (ON_VERCEL) url = url.replace(/(\.pooler\.supabase\.com):5432\b/, '$1:6543');
 
 // COUNT(*) and bigint columns arrive as strings by default; the app expects numbers
 pg.types.setTypeParser(20, (value) => Number.parseInt(value, 10));
@@ -22,7 +29,12 @@ pg.types.setTypeParser(20, (value) => Number.parseInt(value, 10));
 // Idle connections stay open for 5 minutes (pg's default is 10 seconds). Opening a new
 // SSL connection to Supabase takes over a second, which made the first requests after a
 // quiet moment (for example a live update refetch) slow.
-const pool = new pg.Pool({ connectionString: url, max: 5, idleTimeoutMillis: 5 * 60 * 1000, ssl: { rejectUnauthorized: false } });
+const pool = new pg.Pool({
+  connectionString: url,
+  max: ON_VERCEL ? 3 : 5,
+  idleTimeoutMillis: ON_VERCEL ? 10 * 1000 : 5 * 60 * 1000,
+  ssl: { rejectUnauthorized: false },
+});
 pool.on('error', (err) => console.error('Database connection error:', err.message));
 
 // "Today" in SQL means today where this server runs, like SQLite's 'localtime' did.
