@@ -222,6 +222,15 @@ document.getElementById('project-settings-btn').addEventListener('click', () => 
   name.value = project.name;
   nameField.append(name);
 
+  // Due date: shown on project cards, the Projects list, portfolios and Home deadlines.
+  // Leave it empty for a project with no end date.
+  const dueField = make('label', 'field');
+  dueField.append('Due date');
+  const due = make('input');
+  due.type = 'date';
+  due.value = project.due_date || '';
+  dueField.append(due, make('span', 'field-hint', 'Optional. Shows on project cards, portfolios and Home deadlines.'));
+
   // Color swatches (radio buttons, so keyboard and screen readers work)
   const colorField = make('fieldset', 'field swatches');
   colorField.append(make('legend', '', 'Color'));
@@ -243,7 +252,7 @@ document.getElementById('project-settings-btn').addEventListener('click', () => 
   const save = make('button', 'btn btn-primary', 'Save');
   save.type = 'submit';
   actions.append(save);
-  form.append(nameField, colorField, actions);
+  form.append(nameField, dueField, colorField, actions);
 
   const danger = make('div', 'modal-danger');
   const dangerText = make('div');
@@ -259,8 +268,8 @@ document.getElementById('project-settings-btn').addEventListener('click', () => 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const color = form.elements.color.value || project.color;
-    const updated = await api(`/api/projects/${project.id}`, { method: 'PATCH', body: { name: name.value.trim(), color } });
-    Object.assign(project, { name: updated.name, color: updated.color });
+    const updated = await api(`/api/projects/${project.id}`, { method: 'PATCH', body: { name: name.value.trim(), color, due_date: due.value } });
+    Object.assign(project, { name: updated.name, color: updated.color, due_date: updated.due_date });
     $('project-title').textContent = project.name;
     $('project-color').style.background = project.color;
     $('project-color').textContent = projectInitial(project);
