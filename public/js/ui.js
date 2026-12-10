@@ -1,6 +1,16 @@
 // Small UI helpers used instead of the browser's alert() and confirm():
 // toast() shows a short message at the bottom, confirmDialog() asks a yes/no question.
 
+// Dropdown lists are drawn by the page now (see "Dropdown lists" in system.css), so Escape
+// on an open list reaches our own Escape handlers too and also closed the dialog or task
+// panel behind it. While a list is open, Escape only closes the list.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  let listOpen = false;
+  try { listOpen = !!document.querySelector('select:open'); } catch { /* browser without :open */ }
+  if (listOpen) e.stopImmediatePropagation();
+}, true);
+
 function toastStack() {
   let stack = document.querySelector('.toast-stack');
   if (!stack) {

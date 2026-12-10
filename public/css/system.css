@@ -2435,3 +2435,66 @@ html[data-theme] .logo:hover .logo-mark { transform: translateY(-1px) scale(1.04
 @media (prefers-reduced-motion: reduce) {
   html[data-theme] .logo:hover .logo-mark { transform: none; }
 }
+
+/* ---------- Dropdown lists (<select>) ----------
+   The open list of a <select> used to be the plain system list (white, square, blue
+   highlight), which looked out of place in every theme. Browsers that support it
+   (Chrome and Edge 135 and newer) now draw it like our own menus. Other browsers keep
+   the system list, so nothing breaks there. */
+@supports (appearance: base-select) {
+  html[data-theme] select,
+  html[data-theme] .prop select.prop-value,
+  html[data-theme] .prop .assignee-field select,
+  html[data-theme] .dep-box select { appearance: base-select; align-items: center; gap: 6px; }
+  /* The filter pills kept room on the right for the old system arrow; the chevron now sits in that space */
+  html[data-theme] .filter-bar select { padding-right: 10px; }
+
+  html[data-theme] ::picker(select) {
+    appearance: base-select;
+    margin: 4px 0;
+    padding: var(--space-1);
+    min-width: max(anchor-size(self-inline), 180px);
+    max-height: min(320px, 60vh);
+    overflow-y: auto;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--surface-3);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+  }
+
+  html[data-theme] select option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-md);
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular, 400);
+    cursor: pointer;
+  }
+  html[data-theme] select option:hover,
+  html[data-theme] select option:focus-visible { outline: none; background: var(--hover); }
+  html[data-theme] select option:checked { font-weight: var(--weight-semibold); }
+  html[data-theme] select option:disabled { color: var(--faint); cursor: default; }
+  /* The tick for the chosen option sits on the right, in the brand orange */
+  html[data-theme] select option::checkmark { order: 1; margin-left: auto; color: var(--accent-text); }
+
+  /* The arrow on the closed field: a small chevron that turns over while the list is open */
+  html[data-theme] select::picker-icon {
+    content: "";
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    margin-left: auto;
+    background: var(--faint);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate var(--dur-2, .2s) var(--ease-out, ease);
+  }
+  html[data-theme] select:open::picker-icon { rotate: 180deg; }
+  /* Fields that draw their own arrow (.select) or show none (task panel) keep that look */
+  html[data-theme] :is(select.select, .prop select.prop-value, .prop .assignee-field select, .dep-box select)::picker-icon { display: none; }
+}
